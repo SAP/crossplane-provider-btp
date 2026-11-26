@@ -8,6 +8,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	tjcontroller "github.com/crossplane/upjet/v2/pkg/controller"
 	"github.com/sap/crossplane-provider-btp/internal/controller/pollinterval"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/asynccompletion"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/externaloperation"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
@@ -30,6 +31,7 @@ type CrossplaneOptions struct {
 	ExternalOperations   *externaloperation.Recorder
 	BackoffBase          time.Duration
 	BackoffMax           time.Duration
+	AsyncCompletion      *asynccompletion.Recorder
 	ReconcileTimeout     time.Duration
 	PollJitterPercentage uint
 	PollMax              time.Duration
