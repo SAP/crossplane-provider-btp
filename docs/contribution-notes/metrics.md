@@ -9,6 +9,7 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_external_operation_duration_seconds`](#external-operation-duration) | Histogram | Duration and count of Crossplane external operation calls. |
 | [`provider_btp_api_request_attempts_total`](#entitlements-api-request-attempts) | Counter | Entitlements HTTP request attempts by result, including HTTP 429. |
 | [`provider_btp_api_request_duration_seconds`](#entitlements-api-response-latency) | Histogram | Time to receive headers for matching Entitlements HTTP responses. |
+| [`provider_btp_entitlement_assignment_cache_lookups_total`](#entitlement-assignment-cache-lookups) | Counter | Assignment cache lookups by hit or miss. |
 | [`provider_btp_async_operation_completion_duration_seconds`](#subaccount-creation-completion) | Histogram | Time from BTP accepting a Subaccount create to the provider observing its terminal state. |
 
 ## External operation duration
@@ -185,6 +186,46 @@ histogram_quantile(0.95, sum by (le, operation) (rate(provider_btp_api_request_d
 ```promql
 sum by (operation) (increase(provider_btp_api_request_duration_seconds_count{service="entitlements"}[5m]))
 ```
+
+## Entitlement assignment cache lookups
+
+The counter `provider_btp_entitlement_assignment_cache_lookups_total` increments
+once per actual lookup in the native Entitlement client's assignment cache.
+
+| Label | Values |
+|---|---|
+| `result` | `hit` if the lookup returns an unexpired response; `miss` if the response is absent or expired, even if the subsequent fetch fails. |
+
+An ordinary read performs the lookup inside the shared fetch operation. Callers
+joining an in-flight operation do not perform another lookup. Fresh reads
+(`DescribeInstanceFresh`) bypass lookup and count neither result, although a
+successful fresh read can populate the cache. Cache keys, account IDs, and
+service and plan names are not labels.
+
+Use this counter to track cache effectiveness alongside the HTTP attempt
+counter. Do not subtract one counter from the other: fresh reads can make HTTP
+attempts without a lookup, and a miss need not correspond to exactly one
+transport attempt.
+
+No configuration or resource migration is needed. The counters reset on process
+restart, and each result series appears only after its first event. During a
+mixed-version rollout, only replicas exposing this metric contribute; new
+processes do not backfill samples.
+
+### Hit ratio over the last five minutes
+
+Sum the per-series rates across replicas before dividing:
+
+```promql
+(sum(rate(provider_btp_entitlement_assignment_cache_lookups_total{result="hit"}[5m])) or vector(0))
+/
+(sum(rate(provider_btp_entitlement_assignment_cache_lookups_total[5m])) > 0)
+```
+
+With a positive total lookup rate, the query reports zero if there is no
+computable hit rate. If the total rate is zero or unavailable, there is no
+ratio. Missing or insufficient scrape samples can hide activity, so the ratio
+describes only the rates Prometheus can calculate.
 
 ## Subaccount creation completion
 
