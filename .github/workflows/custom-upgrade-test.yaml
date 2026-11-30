@@ -61,7 +61,8 @@ jobs:
   custom-upgrade-test:
     runs-on: ubuntu-latest
     needs: prepare-matrix
-    environment: pr-e2e-no-approval
+    # main/release run unattended, any other ref needs approval (ensured by pr-e2e-no-approval only allowing main + release/v1_10_x)
+    environment: ${{ (github.ref_name == 'main' || github.ref_name == 'release/v1_10_x') && 'pr-e2e-no-approval' || 'pr-e2e-approval' }}
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +122,8 @@ jobs:
   cleanup-custom-upgrade-test:
     runs-on: ubuntu-latest
     needs: [prepare-matrix, custom-upgrade-test]
-    environment: pr-e2e-no-approval
+    # main/release run unattended, any other ref needs approval (ensured by pr-e2e-no-approval only allowing main + release/v1_10_x)
+    environment: ${{ (github.ref_name == 'main' || github.ref_name == 'release/v1_10_x') && 'pr-e2e-no-approval' || 'pr-e2e-approval' }}
     if: always() && needs.prepare-matrix.result == 'success'
     steps:
       - name: checkout repo
