@@ -41,7 +41,7 @@ jobs:
     # !cancelled() so that this job is not skipped if detect-only fails for any reason,
     # but (unlike always()) still lets a run cancel stop it. See run-e2e-test below.
     if: ${{ !cancelled() && needs.detect-only-doc-changes.outputs.has-only-doc-changes != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment:
       name: ${{ (github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR') && 'pr-e2e-no-approval' || 'pr-e2e-approval' }}
       deployment: false
