@@ -78,7 +78,7 @@ func Setup(mgr ctrl.Manager, o internalopts.UpjetOptions) error {
 		managed.WithInitializers(initializers),
 		managed.WithPollInterval(o.PollInterval),
 	}
-	opts = append(opts, o.PollReconcilerOptions()...)
+	opts = append(opts, o.PollReconcilerOptions(v1alpha1.DirectoryEntitlement_GroupVersionKind.Kind)...)
 	if o.Features.Enabled(features.EnableBetaManagementPolicies) {
 		opts = append(opts, managed.WithManagementPolicies())
 	}
