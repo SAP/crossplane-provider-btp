@@ -14,7 +14,7 @@ require (
 	github.com/SAP/xp-clifford v0.0.0-20260320095944-ad159065df3c
 	github.com/alecthomas/kingpin/v2 v2.4.0
 	github.com/blang/semver/v4 v4.0.0
-	github.com/cloudfoundry/go-cfclient/v3 v3.0.0-beta.2
+	github.com/cloudfoundry/go-cfclient/v3 v3.0.0
 	github.com/crossplane-contrib/xp-testing v1.9.2
 	github.com/crossplane/crossplane-runtime v1.20.12
 	github.com/crossplane/crossplane-tools v0.0.0-20260719174105-143db97a7fb5
