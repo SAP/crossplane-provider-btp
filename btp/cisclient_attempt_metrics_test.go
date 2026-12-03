@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
 	entitlementmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/entitlements"
 	entclient "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-entitlements-service-api-go/pkg"
 )
@@ -79,7 +80,7 @@ func TestClient_EntitlementsAttemptMetrics(t *testing.T) {
 	)
 	reg := prometheus.NewRegistry()
 	require.NoError(t, entitlementmetrics.Register(reg))
-	require.NoError(t, entitlementmetrics.RegisterDuration(reg))
+	require.NoError(t, apirequest.RegisterDuration(reg))
 	durationCounts := func(t *testing.T) map[string]uint64 {
 		t.Helper()
 		counts := make(map[string]uint64)
@@ -291,7 +292,7 @@ func TestClient_EntitlementsDurationExcludesDebuggerBody(t *testing.T) {
 	// Changes the package logger; do not run in parallel.
 	synctest.Test(t, func(t *testing.T) {
 		reg := prometheus.NewRegistry()
-		require.NoError(t, entitlementmetrics.RegisterDuration(reg))
+		require.NoError(t, apirequest.RegisterDuration(reg))
 		before := entitlementsDurationSnapshot(t, reg)
 		body := &slowResponseBody{Reader: strings.NewReader(`{"fetchErrorFromExternalProviderRegistry":true}`)}
 		calls, logs := 0, 0
