@@ -10,6 +10,7 @@ import (
 	"github.com/sap/crossplane-provider-btp/apis/account/v1alpha1"
 	"github.com/sap/crossplane-provider-btp/btp"
 	"github.com/sap/crossplane-provider-btp/internal"
+	entitlementmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/entitlements"
 	entclient "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-entitlements-service-api-go/pkg"
 	"golang.org/x/sync/singleflight"
 )
@@ -76,6 +77,7 @@ func describeCacheStore(key string, val *entclient.EntitledAndAssignedServicesRe
 func describeCacheGet(key string) *entclient.EntitledAndAssignedServicesResponseObject {
 	v, ok := describeCache.Load(key)
 	if !ok {
+		entitlementmetrics.RecordCacheMiss()
 		return nil
 	}
 	e := v.(*describeEntry)
@@ -83,7 +85,13 @@ func describeCacheGet(key string) *entclient.EntitledAndAssignedServicesResponse
 		// Compare-and-delete so a fresh entry stored by a concurrent
 		// writer between our Load and Delete is not wiped.
 		describeCache.CompareAndDelete(key, e)
+		entitlementmetrics.RecordCacheMiss()
 		return nil
+	}
+	if e.val == nil {
+		entitlementmetrics.RecordCacheMiss()
+	} else {
+		entitlementmetrics.RecordCacheHit()
 	}
 	return e.val
 }
