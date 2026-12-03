@@ -52,6 +52,21 @@ type Deadliner interface {
 	NextPollDeadline() (time.Time, bool)
 }
 
+// Reason identifies the policy that selected the returned delay.
+type Reason string
+
+const (
+	reasonAnnotation Reason = "annotation"
+	reasonNotSynced  Reason = "not_synced"
+	reasonCreating   Reason = "creating"
+	reasonDefault    Reason = "default"
+	reasonDeadline   Reason = "deadline"
+	reasonAdaptive   Reason = "adaptive"
+)
+
+// Observer receives the winning reason and final delay once per hook invocation.
+type Observer func(Reason, time.Duration)
+
 // NewHook returns the provider-wide PollIntervalHook. The runtime passes the
 // effective poll interval (the annotation, floored at MinPollInterval, or
 // --poll). The first matching rule picks the interval:
@@ -66,11 +81,18 @@ type Deadliner interface {
 //
 // Every result is offset by a random ±JitterPercentage% of itself; for rule 4
 // a deadline beyond Poll caps the jittered interval, so it is never overshot.
-func NewHook(c Config) managed.PollIntervalHook {
-	return newHook(c, time.Now, rand.Float64)
+func NewHook(c Config, observe Observer) managed.PollIntervalHook {
+	return newHook(c, time.Now, rand.Float64, observe)
 }
 
-func newHook(c Config, now func() time.Time, rnd func() float64) managed.PollIntervalHook {
+func newHook(c Config, now func() time.Time, rnd func() float64, observe Observer) managed.PollIntervalHook {
+	selected := func(reason Reason, delay time.Duration) time.Duration {
+		if observe != nil {
+			observe(reason, delay)
+		}
+		return delay
+	}
+
 	jitter := func(d time.Duration) time.Duration {
 		if c.JitterPercentage == 0 {
 			return d
@@ -89,23 +111,23 @@ func newHook(c Config, now func() time.Time, rnd func() float64) managed.PollInt
 
 	return func(mg resource.Managed, base time.Duration) time.Duration {
 		if _, ok := meta.GetPollInterval(mg); ok {
-			return jitter(base)
+			return selected(reasonAnnotation, jitter(base))
 		}
 
 		synced := mg.GetCondition(xpv2.TypeSynced)
 		if synced.Status != corev1.ConditionTrue ||
 			(synced.ObservedGeneration != 0 && synced.ObservedGeneration < mg.GetGeneration()) {
-			return jitter(c.Poll)
+			return selected(reasonNotSynced, jitter(c.Poll))
 		}
 
 		t := now()
 		ready := mg.GetCondition(xpv2.TypeReady)
 		if ready.Reason == xpv2.ReasonCreating && t.Sub(ready.LastTransitionTime.Time) < creatingWindow {
-			return jitter(min(creatingPollInterval, c.Poll))
+			return selected(reasonCreating, jitter(min(creatingPollInterval, c.Poll)))
 		}
 
 		if !c.AdaptivePollEnabled() || ready.Status != corev1.ConditionTrue {
-			return jitter(c.Poll)
+			return selected(reasonDefault, jitter(c.Poll))
 		}
 
 		d := c.Poll
@@ -123,12 +145,16 @@ func newHook(c Config, now func() time.Time, rnd func() float64) managed.PollInt
 			if at, ok := dl.NextPollDeadline(); ok {
 				until := at.Sub(t)
 				if until <= c.Poll {
-					return jitter(c.Poll)
+					return selected(reasonDeadline, jitter(c.Poll))
 				}
-				return min(jitter(d), until)
+				delay := jitter(d)
+				if until < delay {
+					return selected(reasonDeadline, until)
+				}
+				return selected(reasonAdaptive, delay)
 			}
 		}
-		return jitter(d)
+		return selected(reasonAdaptive, jitter(d))
 	}
 }
 
