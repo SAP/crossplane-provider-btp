@@ -293,6 +293,22 @@ func TestClient_EntitlementsDurationExcludesDebuggerBody(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg := prometheus.NewRegistry()
 		require.NoError(t, apirequest.RegisterDuration(reg))
+		require.NoError(t, entitlementmetrics.Register(reg))
+		getAttempts := func() float64 {
+			t.Helper()
+			families, err := reg.Gather()
+			require.NoError(t, err)
+			var count float64
+			for _, family := range families {
+				if family.GetName() == "provider_btp_api_request_attempts_total" {
+					for _, sample := range family.GetMetric() {
+						count += sample.GetCounter().GetValue()
+					}
+				}
+			}
+			return count
+		}
+		beforeAttempts := getAttempts()
 		before := entitlementsDurationSnapshot(t, reg)
 		body := &slowResponseBody{Reader: strings.NewReader(`{"fetchErrorFromExternalProviderRegistry":true}`)}
 		calls, logs := 0, 0
@@ -301,6 +317,7 @@ func TestClient_EntitlementsDurationExcludesDebuggerBody(t *testing.T) {
 			logs++
 			require.True(t, body.started, "debugger must read the original response body before logging")
 			require.True(t, body.closed, "debugger must finish draining the original body before logging")
+			require.Equal(t, beforeAttempts, getAttempts(), "attempt counter must wait for the debugger to return")
 		}})
 		t.Cleanup(func() { SetLogger(original) })
 
@@ -328,6 +345,7 @@ func TestClient_EntitlementsDurationExcludesDebuggerBody(t *testing.T) {
 		require.Equal(t, 2125*time.Millisecond, time.Since(start))
 		require.Equal(t, 1, calls)
 		require.Equal(t, 1, logs)
+		require.Equal(t, beforeAttempts+1, getAttempts())
 		require.Same(t, oauth, shared.Transport)
 		require.Same(t, debugger, oauth.Base)
 		require.Same(t, &base, debugger.base)
