@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # This script injects the provider's controller options (error backoff rate
-# limiter, poll interval hook, adaptive poll reset and external-operation
-# metrics) into Upjet controllers without copying the upstream template.
+# limiter, poll interval hook, adaptive poll reset, external-operation and
+# reconcile limiter deferral metrics) into Upjet controllers without copying the upstream template.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -20,6 +20,13 @@ find "${CONTROLLER_ROOT}" -name "zz_controller.go" -print0 | xargs -0 perl -i -0
    die "ctrl_inject_options.sh: poll hook not bound to the registration Kind in $ARGV\n"
      unless defined $gvk && /o\.PollReconcilerOptions\(\Q$gvk\E\.Kind\)/;
    s/managed\.WithExternalConnecter\(/o.WithExternalConnector($gvk.Kind,/g if defined $gvk;
+   my $completions = s{
+     (return\ ctrl\.NewControllerManagedBy\(mgr\)\.\n[\t ]+Named\(name\)\.
+     (?:\n[\t ]+[^\n]+\.)*\n[\t ]+Complete\(ratelimiter\.NewReconciler\(name,\ r,\ )
+     o\.(?:GlobalRateLimiter|ManagedRateLimiter\(name\))(\)\))
+   }{${1}o.ManagedRateLimiter(name)$2}gx;
+   die "ctrl_inject_options.sh: expected one managed limiter completion bound to Named(name) in $ARGV\n"
+     unless $completions == 1;
    s/(ctrl "sigs\.k8s\.io\/controller-runtime")/$1\n\tinternalopts "github.com\/sap\/crossplane-provider-btp\/internal\/controller\/options"/ unless /internalopts "github\.com\/sap\/crossplane-provider-btp\/internal\/controller\/options"/;'
 
 # Fail if an upjet change made a substitution above stop matching; otherwise
