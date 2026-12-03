@@ -279,30 +279,13 @@ func createEntitlementsServiceClient(
 
 	c := entitlementsserviceclient.NewConfiguration()
 
-	c.HTTPClient = sharedHTTPClient
-	if transport, ok := sharedHTTPClient.Transport.(*oauth2.Transport); ok && transport != nil {
-		// Keep the shared token source and HTTP policies, but record only
-		// Entitlements dispatches that occur after token acquisition.
-		client := *sharedHTTPClient
-		prefix := entitlementsServiceUrl.EscapedPath()
-		base := transport.Base
-		if debugger, ok := base.(*RoundTripDebugger); ok {
-			if debugger != nil {
-				// Measure before the debugger drains the body, without modifying
-				// the debugger shared by the token source and the other clients.
-				copiedDebugger := *debugger
-				copiedDebugger.base = entitlementmetrics.WrapDuration(debugger.base, prefix)
-				base = &copiedDebugger
-			}
-		} else {
-			base = entitlementmetrics.WrapDuration(base, prefix)
-		}
-		client.Transport = &oauth2.Transport{
-			Source: transport.Source,
-			Base:   entitlementmetrics.Wrap(base, prefix),
-		}
-		c.HTTPClient = &client
-	}
+	prefix := entitlementsServiceUrl.EscapedPath()
+	// Measure response latency before the debugger reads the body, but keep
+	// the attempt counter outside the debugger and below OAuth.
+	c.HTTPClient = wrapOAuthAPITransport(sharedHTTPClient,
+		func(base http.RoundTripper) http.RoundTripper { return entitlementmetrics.WrapDuration(base, prefix) },
+		func(base http.RoundTripper) http.RoundTripper { return entitlementmetrics.Wrap(base, prefix) },
+	)
 	c.Servers = []entitlementsserviceclient.ServerConfiguration{{URL: entitlementsServiceUrl.String()}}
 
 	client := entitlementsserviceclient.NewAPIClient(c)

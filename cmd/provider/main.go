@@ -13,6 +13,7 @@ import (
 	"github.com/sap/crossplane-provider-btp/config"
 	"github.com/sap/crossplane-provider-btp/internal/clients/tfclient"
 	"github.com/sap/crossplane-provider-btp/internal/features"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/asynccompletion"
 	entitlementmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/entitlements"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/externaloperation"
@@ -158,7 +159,7 @@ func main() {
 	referenceResolution, err := referenceresolution.NewRecorder(metrics.Registry)
 	kingpin.FatalIfError(err, "Cannot register reference resolution duration metrics")
 	kingpin.FatalIfError(entitlementmetrics.Register(metrics.Registry), "Cannot register Entitlements API request attempt metrics")
-	kingpin.FatalIfError(entitlementmetrics.RegisterDuration(metrics.Registry), "Cannot register Entitlements API response latency metrics")
+	kingpin.FatalIfError(apirequest.RegisterDuration(metrics.Registry), "Cannot register BTP API response latency metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterCacheLookups(metrics.Registry), "Cannot register Entitlement assignment cache lookup metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterFetchCoalesced(metrics.Registry), "Cannot register coalesced Entitlement assignment fetch metrics")
 
