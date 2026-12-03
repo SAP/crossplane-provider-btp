@@ -109,5 +109,5 @@ func Setup(mgr ctrl.Manager, o internalopts.UpjetOptions) error {
 		WithOptions(o.ForControllerRuntimeWithBackoff()).
 		WithEventFilter(xpresource.DesiredStateChanged()).
 		Watches(&v1alpha1.SubaccountTrustConfiguration{}, eventHandler).
-		Complete(ratelimiter.NewReconciler(name, r, o.GlobalRateLimiter))
+		Complete(ratelimiter.NewReconciler(name, r, o.ManagedRateLimiter(name)))
 }
