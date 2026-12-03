@@ -13,6 +13,7 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_entitlement_assignment_fetch_coalesced_total`](#entitlement-assignment-fetch-coalescing) | Counter | Callers that joined an in-flight assignment fetch, by read mode. |
 | [`provider_btp_async_operation_completion_duration_seconds`](#subaccount-creation-completion) | Histogram | Time from BTP accepting a Subaccount create to the provider observing its terminal state. |
 | [`provider_btp_poll_interval_seconds`](#selected-poll-intervals) | Histogram | Selected managed poll delays by Kubernetes Kind and policy reason. |
+| [`provider_btp_reconcile_rate_limit_deferral_seconds`](#reconcile-rate-limit-deferrals) | Histogram | Requested delays when the shared reconcile limiter defers a managed controller. |
 
 ## External operation duration
 
@@ -364,6 +365,54 @@ sum by (kind, reason) (increase(provider_btp_poll_interval_seconds_count[5m]))
 
 ```promql
 histogram_quantile(0.95, sum by (le, kind, reason) (rate(provider_btp_poll_interval_seconds_bucket[5m])))
+```
+
+## Reconcile rate-limit deferrals
+
+The histogram `provider_btp_reconcile_rate_limit_deferral_seconds` records one
+observation when the shared reconcile limiter returns a positive delay before a
+managed reconcile runs. It measures the requested `RequeueAfter` in seconds,
+not elapsed time. Immediate admission, readmission after a deferral, and
+requeues returned by the managed reconciler do not count. The histogram's
+`_count` counts deferrals and `_sum` totals the requested seconds.
+
+The only application label is `controller`, the registered controller name
+passed to `.Named(name)`, not the public Kubernetes Kind or the request key.
+Native and Upjet managed controllers are covered; ProviderConfig and
+ResourceUsage accounting controllers are not. No additional configuration is
+needed. `--max-reconcile-rate` sets the rate per second (default 3) for the
+existing separate native and Upjet limiter pools, each with a burst size of
+ten times that rate. The metric does not change either pool.
+
+Use this signal to see how often the shared reconcile limiter defers work and
+for how long it asks the controller to wait. It does not measure selected poll
+intervals, workqueue wait, per-item error backoff, Kubernetes REST client
+throttling, or BTP throttling (HTTP 429).
+
+Classic histogram buckets add the `le` label for the inclusive upper bound.
+Bounds in seconds are `0.01`, `0.025`, `0.05`, `0.1`, `0.25`, `0.5`, `1`,
+`2`, `5`, `10`, `30`, `60`, `120`, `300`, `600`, and `+Inf`. Delays above
+600s still contribute to `_count` and `_sum`, but bucket-based percentiles cannot
+resolve delays beyond that upper bound.
+
+Each controller's series appears after its first deferral and resets when the
+provider process restarts. During a mixed-version rollout, only replicas
+exposing this metric contribute. Observations are not backfilled.
+
+### Deferrals per second by controller
+
+Apply `rate()` before summing across replicas so Prometheus can detect resets.
+
+```promql
+sum by (controller) (rate(provider_btp_reconcile_rate_limit_deferral_seconds_count[5m]))
+```
+
+### p95 requested delay by controller
+
+This is a bucket-based estimate in seconds. Keep `le` when summing bucket rates.
+
+```promql
+histogram_quantile(0.95, sum by (le, controller) (rate(provider_btp_reconcile_rate_limit_deferral_seconds_bucket[5m])))
 ```
 
 ## Interpreting counters and histogram counts

@@ -67,7 +67,7 @@ func DefaultSetup(mgr ctrl.Manager, o internalopts.CrossplaneOptions, object cli
 		WithOptions(o.ForControllerRuntimeWithBackoff()).
 		For(object).
 		WithEventFilter(resource.DesiredStateChanged()).
-		Complete(ratelimiter.NewReconciler(name, r, o.GlobalRateLimiter))
+		Complete(ratelimiter.NewReconciler(name, r, o.ManagedRateLimiter(name)))
 }
 
 // DefaultSetupWithoutDefaultInitializer works like DefaultSetup but without DefaultInitializer (to adhere to new external-name handling). It supports the creation of a controller for a given managed resource type. Accepts any type that implements the ConnectorFn signature.
@@ -103,7 +103,7 @@ func DefaultSetupWithoutDefaultInitializer(mgr ctrl.Manager, o internalopts.Cros
 		WithOptions(o.ForControllerRuntimeWithBackoff()).
 		For(object).
 		WithEventFilter(resource.DesiredStateChanged()).
-		Complete(ratelimiter.NewReconciler(name, r, o.GlobalRateLimiter))
+		Complete(ratelimiter.NewReconciler(name, r, o.ManagedRateLimiter(name)))
 }
 
 func enableBetaManagementPolicies(enable bool) managed.ReconcilerOption {
