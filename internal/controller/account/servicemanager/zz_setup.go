@@ -28,6 +28,12 @@ func Setup(mgr ctrl.Manager, o internalopts.CrossplaneOptions) error {
 	instanceConnector := tfclient.NewInternalTfConnector(mgr.GetClient(), "btp_subaccount_service_instance", apisv1alpha1.SubaccountServiceInstance_GroupVersionKind, false, nil)
 	bindingConnector := tfclient.NewInternalTfConnector(mgr.GetClient(), "btp_subaccount_service_binding", apisv1alpha1.SubaccountServiceBinding_GroupVersionKind, false, nil)
 
+	var opts []managed.ReconcilerOption
+	if o.ReferenceResolution != nil {
+		resolver := managed.NewAPISimpleReferenceResolver(mgr.GetClient())
+		opts = append(opts, managed.WithReferenceResolver(o.ReferenceResolution.Wrap(apisv1beta1.ServiceManagerKind, resolver)))
+	}
+
 	// ADR(external-name): the default initializer must not run. It would stamp
 	// metadata.name into crossplane.io/external-name before the first Observe(),
 	// destroying the signal to adopt an existing service manager.
@@ -77,5 +83,5 @@ func Setup(mgr ctrl.Manager, o internalopts.CrossplaneOptions) error {
 				},
 				recorder: recorder,
 			}
-		})
+		}, opts...)
 }
