@@ -32,6 +32,12 @@ func Setup(mgr ctrl.Manager, o internalopts.CrossplaneOptions) error {
 	instanceConnector := tfclient.NewInternalTfConnector(mgr.GetClient(), "btp_subaccount_service_instance", apisv1alpha1.SubaccountServiceInstance_GroupVersionKind, false, nil)
 	bindingConnector := tfclient.NewInternalTfConnector(mgr.GetClient(), "btp_subaccount_service_binding", apisv1alpha1.SubaccountServiceBinding_GroupVersionKind, false, nil)
 
+	var opts []managed.ReconcilerOption
+	if o.ReferenceResolution != nil {
+		resolver := managed.NewAPISimpleReferenceResolver(mgr.GetClient())
+		opts = append(opts, managed.WithReferenceResolver(o.ReferenceResolution.Wrap(apisv1beta1.CloudManagementKind, resolver)))
+	}
+
 	return providerconfig.DefaultSetupWithoutDefaultInitializer(mgr, o, &apisv1beta1.CloudManagement{}, apisv1beta1.CloudManagementKind, apisv1beta1.CloudManagementGroupVersionKind, func(kube client.Client, usage providerconfig.LegacyTracker, resourcetracker tracking.ReferenceResolverTracker) managed.ExternalConnector {
 		return &connector{
 			kube:                kube,
@@ -59,5 +65,5 @@ func Setup(mgr ctrl.Manager, o internalopts.CrossplaneOptions) error {
 			},
 			recorder: recorder,
 		}
-	})
+	}, opts...)
 }

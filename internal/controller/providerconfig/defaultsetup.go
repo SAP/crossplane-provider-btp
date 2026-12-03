@@ -71,7 +71,7 @@ func DefaultSetup(mgr ctrl.Manager, o internalopts.CrossplaneOptions, object cli
 }
 
 // DefaultSetupWithoutDefaultInitializer works like DefaultSetup but without DefaultInitializer (to adhere to new external-name handling). It supports the creation of a controller for a given managed resource type. Accepts any type that implements the ConnectorFn signature.
-func DefaultSetupWithoutDefaultInitializer(mgr ctrl.Manager, o internalopts.CrossplaneOptions, object client.Object, kind string, gvk schema.GroupVersionKind, connectorFn ConnectorFn) error {
+func DefaultSetupWithoutDefaultInitializer(mgr ctrl.Manager, o internalopts.CrossplaneOptions, object client.Object, kind string, gvk schema.GroupVersionKind, connectorFn ConnectorFn, extraOpts ...managed.ReconcilerOption) error {
 	name := managed.ControllerName(kind)
 
 	referenceTracker := tracking.NewDefaultReferenceResolverTracker(
@@ -95,6 +95,7 @@ func DefaultSetupWithoutDefaultInitializer(mgr ctrl.Manager, o internalopts.Cros
 		opts = append(opts, managed.WithTimeout(o.ReconcileTimeout))
 	}
 	opts = append(opts, o.PollReconcilerOptions(gvk.Kind)...)
+	opts = append(opts, extraOpts...)
 
 	r := managed.NewReconciler(mgr, resource.ManagedKind(gvk), opts...)
 
