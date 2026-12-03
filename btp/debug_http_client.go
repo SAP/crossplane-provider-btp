@@ -90,6 +90,27 @@ func DebugPrintHTTPClient(opts ...Option) *http.Client {
 	return debugClient.client
 }
 
+// WrapOAuthAPITransport wraps the API base below token acquisition and debug
+// logging without mutating the shared client, its transport, or the token client.
+// Clients without an OAuth transport are returned unchanged.
+func WrapOAuthAPITransport(client *http.Client, wrap func(http.RoundTripper) http.RoundTripper) *http.Client {
+	oauth, ok := client.Transport.(*oauth2.Transport)
+	if !ok || oauth == nil {
+		return client
+	}
+
+	privateClient, privateOAuth := *client, *oauth
+	if debugger, ok := oauth.Base.(*RoundTripDebugger); ok && debugger != nil {
+		privateDebugger := *debugger
+		privateDebugger.base = wrap(debugger.base)
+		privateOAuth.Base = &privateDebugger
+	} else {
+		privateOAuth.Base = wrap(oauth.Base)
+	}
+	privateClient.Transport = &privateOAuth
+	return &privateClient
+}
+
 type RoundTripDebugger struct {
 	base http.RoundTripper
 }
