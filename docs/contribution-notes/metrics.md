@@ -12,6 +12,8 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_entitlement_assignment_cache_lookups_total`](#entitlement-assignment-cache-lookups) | Counter | Assignment cache lookups by hit or miss. |
 | [`provider_btp_entitlement_assignment_fetch_coalesced_total`](#entitlement-assignment-fetch-coalescing) | Counter | Callers that joined an in-flight assignment fetch, by read mode. |
 | [`provider_btp_async_operation_completion_duration_seconds`](#subaccount-creation-completion) | Histogram | Time from BTP accepting a Subaccount create to the provider observing its terminal state. |
+| [`provider_btp_async_operation_pending`](#subaccount-creation-completion) | Gauge | Unexpired accepted Subaccount creates still awaiting a matching terminal poll. |
+| [`provider_btp_async_operation_tracking_dropped_total`](#subaccount-creation-completion) | Counter | Accepted Subaccount create starts discarded from tracking, by reason. |
 | [`provider_btp_poll_interval_seconds`](#selected-poll-intervals) | Histogram | Selected managed poll delays by Kubernetes Kind and policy reason. |
 | [`provider_btp_reconcile_rate_limit_deferral_seconds`](#reconcile-rate-limit-deferrals) | Histogram | Requested delays when the shared reconcile limiter defers a managed controller. |
 | [`provider_btp_reference_resolution_duration_seconds`](#reference-resolution-duration) | Histogram | Duration and count of native ServiceManager and CloudManagement reference resolver calls. |
@@ -325,15 +327,41 @@ Rejected creates, failed polls, nonterminal states, and terminal polls without a
 matching start do not emit samples. Repeated terminal polls do not count again.
 A series appears only after its first matched sample for that outcome.
 
-Pending starts are kept in memory per provider process. They expire after one
-hour; if a new start would exceed the 4,096-entry cap, the oldest is evicted.
-Imports, restarts, and polls handled by another replica do not backfill samples.
-Counts represent measured completions, not accepted create volume; do not use
-them to infer a guaranteed success rate. No configuration or resource migration
-is needed.
-
 Classic histogram buckets add only the `le` label. Bounds in seconds are `1`,
 `5`, `15`, `30`, `60`, `120`, `300`, `600`, `900`, `1800`, `3600`, and `+Inf`.
+
+### Pending and discarded tracking
+
+The `provider_btp_async_operation_pending` gauge counts unexpired accepted
+creates still awaiting a matching terminal poll. Its only labels are
+`kind="Subaccount"` and `operation="create"`. The
+`provider_btp_async_operation_tracking_dropped_total` counter uses the same
+labels plus `reason` and counts each discarded start once:
+
+| `reason` | When it is counted |
+|---|---|
+| `expired` | A pending start is pruned at or after the one-hour tracking limit. Scrapes prune expired entries even when the recorder is idle. |
+| `capacity` | After pruning expired entries, a new start would exceed the 4,096-entry cap, so the oldest remaining start is evicted. |
+
+Neither tracking metric has an `outcome` label or resource identifiers. The
+pending gauge and both drop series are exposed at zero before any creates are
+tracked. A matching terminal poll within the tracking window records a completion
+(even for a terminal failure) without incrementing the drop counter.
+
+Tracking is in memory per provider process. A restart resets the gauge and
+counters without counting lost starts as drops. Imports and polls handled by
+another replica cannot recover a missing start, and samples are not backfilled.
+During a mixed-version rollout, older replicas may not expose these tracking
+series; an absent series is not a zero count. No configuration or resource
+migration is needed.
+
+Read pending and drops alongside the completion count and p95. Two batches can
+have identical measured success durations and the same success p95 over
+comparable scrape windows, even if one batch has an extra pending create. When
+that start expires, pending falls and the `expired` counter rises. A later
+terminal poll adds no histogram sample. A pending start or tracking drop does
+not by itself indicate BTP failure. These signals do not provide a success rate
+for accepted creates.
 
 #### Measured completions by outcome in the last five minutes
 
@@ -353,6 +381,28 @@ histogram_quantile(
   )
 )
 ```
+
+#### Current pending starts across scraped replicas
+
+```promql
+sum by (kind, operation) (
+  provider_btp_async_operation_pending{kind="Subaccount",operation="create"}
+)
+```
+
+#### Tracking drops by reason in the last five minutes
+
+```promql
+sum by (kind, operation, reason) (
+  increase(provider_btp_async_operation_tracking_dropped_total{kind="Subaccount",operation="create"}[5m])
+)
+```
+
+Apply `increase()` before summing so Prometheus can account for each replica's
+counter resets. Pending is a snapshot from the latest scrape of each reporting
+replica, and drop counts are estimates over the selected window. Missing or
+insufficient scrapes can hide activity; see
+[Interpreting counters and histogram counts](#interpreting-counters-and-histogram-counts).
 
 ## Selected poll intervals
 
@@ -594,9 +644,10 @@ estimates counts from scrape samples and can return fractional values because it
 extrapolates to the edges of the window. Use `rate()` instead for the average
 number per second over the same window.
 
-A series appears only after its first matching observation or result. For
-example, the histogram series for `kind="Subaccount"`, `operation="delete"`, and
-`outcome="success"` appears after the first successful `Subaccount` `Delete` call.
+Unless documented as exposed at zero, a series appears only after its first
+matching observation or result. For example, the histogram series for
+`kind="Subaccount"`, `operation="delete"`, and `outcome="success"` appears after
+the first successful `Subaccount` `Delete` call.
 A five-minute query can return no data if a series hasn't appeared or has too few
 samples. Without a counter start timestamp, events already included in the first
 scraped value can be missed: a one-off `Delete` or HTTP 429 before the first
