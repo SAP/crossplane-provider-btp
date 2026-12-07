@@ -11,7 +11,9 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv1 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/pkg/errors"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	kubeclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -32,13 +34,23 @@ const (
 	errCreateBinding        = "cannot create servicebinding"
 	errUpdateStatus         = "cannot update status"
 	errGetBinding           = "cannot get servicebinding"
-	errDeleteExpiredKeys    = "cannot delete expired keys"
+	errDeleteDueKeys        = "cannot delete due retired keys"
 	errDeleteRetiredKeys    = "cannot delete retired keys"
 	errDeleteServiceBinding = "cannot delete servicebinding"
 	errFlattenSecret        = "cannot flatten secret"
 	errDestroyBinding       = "cannot destroy servicebinding"
 	errVerifyBinding        = "cannot verify servicebinding deletion"
 	errCommitName           = "cannot persist pending servicebinding name"
+	errRemoveAnnotation     = "cannot remove annotation"
+)
+
+// Event reasons for force-revocation requests.
+const (
+	reasonRetiredCredentialsRevoked event.Reason = "RetiredCredentialsRevoked"
+	reasonNothingToRevoke           event.Reason = "NothingToRevoke"
+	reasonForceRevocationIgnored    event.Reason = "ForceRevocationIgnored"
+	reasonForceRotationIgnored      event.Reason = "ForceRotationIgnored"
+	reasonForceRevocationBlocked    event.Reason = "ForceRevocationBlocked"
 )
 
 const iso8601Date = "2006-01-02T15:04:05Z0700"
@@ -215,7 +227,12 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 		}
 	}
 
-	observation.ResourceUpToDate = observation.ResourceUpToDate && !e.keyRotator.HasExpiredKeys(cr)
+	tfUpToDate := observation.ResourceUpToDate
+	observation.ResourceUpToDate = e.upToDate(cr, tfUpToDate)
+
+	if cr.GetDeletionTimestamp().IsZero() {
+		e.warnRevocationState(cr)
+	}
 
 	// Validate rotation settings and set status condition
 	e.keyRotator.ValidateRotationSettings(cr)
@@ -238,7 +255,51 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 	if !cr.GetDeletionTimestamp().IsZero() {
 		return managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, nil
 	}
+	// cr holds the written object: on a conflict UpdateStatusWithRetry
+	// re-fetched it, and a trigger removed meanwhile retires nothing.
+	if !servicebindingclient.RetirementPending(cr) {
+		observation.ResourceUpToDate = e.upToDate(cr, tfUpToDate)
+		return observation, nil
+	}
 	return managed.ExternalObservation{ResourceExists: false}, nil
+}
+
+// upToDate combines Terraform's up-to-date result with the key rotation state:
+// expired retired keys and pending revocation work make cr not up to date.
+func (e *external) upToDate(cr *v1alpha1.ServiceBinding, tfUpToDate bool) bool {
+	return tfUpToDate && !e.keyRotator.HasExpiredKeys(cr) &&
+		!servicebindingclient.RevocationPending(cr) &&
+		(!servicebindingclient.RevocationAloneRequested(cr) || servicebindingclient.RetirementPending(cr))
+}
+
+// warnRevocationState raises Warning events for force-revocation and
+// force-rotation requests that are ignored or blocked by the management
+// policies.
+func (e *external) warnRevocationState(cr *v1alpha1.ServiceBinding) {
+	revocation := servicebindingclient.RevocationRequested(cr)
+	if metav1.HasAnnotation(cr.ObjectMeta, servicebindingclient.ForceRevocationKey) && !revocation {
+		e.emit(cr, event.Warning(reasonForceRevocationIgnored, errors.Errorf(
+			"annotation %s is not a true value; use \"true\". No revocation requested", servicebindingclient.ForceRevocationKey)))
+	}
+	if revocation && metav1.HasAnnotation(cr.ObjectMeta, servicebindingclient.ForceRotationKey) &&
+		!servicebindingclient.AnnotationRequests(cr, servicebindingclient.ForceRotationKey) {
+		e.emit(cr, event.Warning(reasonForceRotationIgnored, errors.Errorf(
+			"annotation %s is not a true value; no forced rotation while %s is requested. "+
+				"To also replace the active binding, set it to \"true\"; otherwise remove it: "+
+				"if spec.rotation is set, the annotation on its own still triggers a rotation",
+			servicebindingclient.ForceRotationKey, servicebindingclient.ForceRevocationKey)))
+	}
+	var missing []xpv1.ManagementAction
+	if (revocation || servicebindingclient.RevocationPending(cr)) && !servicebindingclient.PolicyAllows(cr, xpv1.ManagementActionUpdate) {
+		missing = append(missing, xpv1.ManagementActionUpdate)
+	}
+	if revocation && servicebindingclient.ForceRotationRequested(cr) && !servicebindingclient.PolicyAllows(cr, xpv1.ManagementActionCreate) {
+		missing = append(missing, xpv1.ManagementActionCreate)
+	}
+	if len(missing) > 0 {
+		e.emit(cr, event.Warning(reasonForceRevocationBlocked, errors.Errorf(
+			"annotation %s: revocation is blocked, management policies miss %v", servicebindingclient.ForceRevocationKey, missing)))
+	}
 }
 
 func (e *external) Create(ctx context.Context, mg resource.Managed) (managed.ExternalCreation, error) {
@@ -278,6 +339,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) (managed.Ext
 	// stale resourceVersion, which would otherwise fail Create() and deadlock the
 	// resource with "cannot determine creation result".
 	base := cr.DeepCopy()
+	previousExternalName := meta.GetExternalName(cr)
 	meta.SetExternalName(cr, externalName)
 	// Clear the pending-name and force-rotation markers atomically with
 	// persisting external-name: once external-name is durable the create result
@@ -285,6 +347,9 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) (managed.Ext
 	meta.RemoveAnnotations(cr, servicebindingclient.ForceRotationKey, servicebindingclient.PendingBindingNameKey)
 	if err := e.kube.Patch(ctx, cr, kubeclient.MergeFrom(base)); err != nil {
 		return managed.ExternalCreation{}, errors.Wrap(err, errCreateBinding)
+	}
+	if err := e.recordActiveBinding(ctx, cr, previousExternalName); err != nil {
+		return managed.ExternalCreation{}, err
 	}
 
 	creation.ConnectionDetails, err = processConnectionDetails(cr, creation.ConnectionDetails)
@@ -313,25 +378,25 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) (managed.Ext
 //
 // Flow:
 //  1. Non-rotated bindings use the stable spec name directly — no random suffix,
-//     nothing to persist, and no lookup needed (a name collision there is the
+//     nothing to commit, and no lookup needed (a name collision there is the
 //     user's own doing, not a rotation artifact).
 //  2. Rotated bindings reuse the name previously committed to the
 //     PendingBindingNameKey annotation if present; otherwise a fresh name is
 //     generated and persisted BEFORE any external call. Persisting first guarantees a
 //     retried Create reuses the same name.
-//  3. The committed name is persisted to status.atProvider.name, the durable record
+//  3. The name is persisted to status.atProvider.name, the durable record
 //     Connect and the key rotator read after create.
 //  4. With a committed name in hand, a lookup-before-create adopts an existing
 //     owned binding of that name (the previous attempt succeeded but lost its
 //     result). Lookup errors are propagated so we retry rather than risk a
 //     duplicate create.
 func (e *external) commitCreateName(ctx context.Context, cr *v1alpha1.ServiceBinding) (string, bool, error) {
-	if !e.isRotationEnabled(cr) {
-		return cr.Spec.ForProvider.Name, false, nil
+	rotation := e.isRotationEnabled(cr)
+	name := cr.Spec.ForProvider.Name
+	if rotation {
+		name = cr.GetAnnotations()[servicebindingclient.PendingBindingNameKey]
 	}
-
-	name := cr.GetAnnotations()[servicebindingclient.PendingBindingNameKey]
-	if name == "" {
+	if rotation && name == "" {
 		name = e.generateName(cr)
 		meta.AddAnnotations(cr, map[string]string{servicebindingclient.PendingBindingNameKey: name})
 		// Persist the committed name before creating anything in external system. Failing can return error since no leak happen.
@@ -340,14 +405,19 @@ func (e *external) commitCreateName(ctx context.Context, cr *v1alpha1.ServiceBin
 		}
 	}
 
-	// Persist the committed name to status.atProvider.name while the annotation still holds it.
-	// The adoption branch below clears the annotation, so status is the only durable record left
-	// for Connect and the key rotator. Written here, one reconcile before Observe would write it.
+	// Persist the name to status.atProvider.name. For a rotated binding the
+	// adoption branch below clears the annotation, so status is the only durable
+	// record left for Connect and the key rotator; a plain binding may follow a
+	// suffixed one left behind without spec.rotation. Written here, one reconcile
+	// before Observe would write it.
 	if err := reconcilerutil.UpdateStatusWithRetry(ctx, e.kube, cr, 3, func(cr *v1alpha1.ServiceBinding) error {
 		cr.Status.AtProvider.Name = name
 		return nil
 	}); err != nil {
 		return "", false, errors.Wrap(err, errUpdateStatus)
+	}
+	if !rotation {
+		return name, false, nil
 	}
 
 	// The committed pending name carries a random suffix we generated and
@@ -368,10 +438,14 @@ func (e *external) commitCreateName(ctx context.Context, cr *v1alpha1.ServiceBin
 	}
 
 	// Adopt the binding a prior attempt already created under this name.
+	previousExternalName := meta.GetExternalName(cr)
 	meta.SetExternalName(cr, guid)
 	meta.RemoveAnnotations(cr, servicebindingclient.ForceRotationKey, servicebindingclient.PendingBindingNameKey)
 	if err := e.kube.Update(ctx, cr); err != nil {
 		return "", false, errors.Wrap(err, errCreateBinding)
+	}
+	if err := e.recordActiveBinding(ctx, cr, previousExternalName); err != nil {
+		return "", false, err
 	}
 	log.FromContext(ctx).Info("adopted service binding created by a prior lost Create attempt", "guid", guid, "name", name)
 	e.emit(cr, event.Normal(event.Reason(recovery.EventReasonRecovered),
@@ -379,14 +453,48 @@ func (e *external) commitCreateName(ctx context.Context, cr *v1alpha1.ServiceBin
 	return name, true, nil
 }
 
+// recordActiveBinding records the binding that just became active (the
+// external-name) in status: its ID and createdDate, and restarts the overlap
+// of the binding it replaced (previousExternalName) by resetting that retired
+// key's retiredDate to now. A key marked for revocation keeps its date; it is
+// deleted on the next Update anyway. Create needs its own status write because
+// the runtime reverts in-memory status changes made during Create.
+func (e *external) recordActiveBinding(ctx context.Context, cr *v1alpha1.ServiceBinding, previousExternalName string) error {
+	if err := reconcilerutil.UpdateStatusWithRetry(ctx, e.kube, cr, 3, func(cr *v1alpha1.ServiceBinding) error {
+		now := metav1.Now()
+		cr.Status.AtProvider.ID = meta.GetExternalName(cr)
+		cr.Status.AtProvider.CreatedDate = &now
+		for _, key := range cr.Status.RetiredKeys {
+			if key.ID == previousExternalName && key.RevocationRequestedAt == nil {
+				key.RetiredDate = now
+			}
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, errUpdateStatus)
+	}
+	return nil
+}
+
+// Update deletes retired bindings that are due. A force-revocation request is
+// accepted first: every retired binding is marked and the marks are persisted
+// before the annotation is removed, so the request survives a failed deletion.
 func (e *external) Update(ctx context.Context, mg resource.Managed) (managed.ExternalUpdate, error) {
 	cr, ok := mg.(*v1alpha1.ServiceBinding)
 	if !ok {
 		return managed.ExternalUpdate{}, errors.New(errNotServiceBinding)
 	}
 
+	if servicebindingclient.RevocationAloneRequested(cr) {
+		if err := e.acceptRevocation(ctx, cr); err != nil {
+			return managed.ExternalUpdate{}, err
+		}
+	}
+
+	markedBefore := servicebindingclient.MarkedKeyIDs(cr)
+
 	// Clean up expired keys if there are any retired keys
-	newRetiredKeys, deleteErr := e.keyRotator.DeleteExpiredKeys(ctx, cr)
+	newRetiredKeys, deleteErr := e.keyRotator.DeleteDueKeys(ctx, cr)
 
 	// store the result in the status even if errors are returned,
 	// to remove keys for those where deletion was successfull
@@ -396,11 +504,70 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) (managed.Ext
 	}); err != nil {
 		return managed.ExternalUpdate{}, errors.Wrap(err, errUpdateStatus)
 	}
+	if len(markedBefore) > 0 && len(servicebindingclient.MarkedKeyIDs(cr)) == 0 {
+		e.emit(cr, event.Normal(reasonRetiredCredentialsRevoked,
+			fmt.Sprintf("revoked retired service bindings %v", markedBefore)))
+	}
 	if deleteErr != nil {
-		return managed.ExternalUpdate{}, errors.Wrap(deleteErr, errDeleteExpiredKeys)
+		return managed.ExternalUpdate{}, errors.Wrap(deleteErr, errDeleteDueKeys)
 	}
 
 	return managed.ExternalUpdate{}, nil
+}
+
+// acceptRevocation marks every retired binding for revocation, persists the
+// marks and then removes the force-revocation annotation.
+func (e *external) acceptRevocation(ctx context.Context, cr *v1alpha1.ServiceBinding) error {
+	// Mark inside the mutate func: on a conflict it runs again on the
+	// re-fetched object, which may no longer carry the request.
+	accepted := false
+	if err := reconcilerutil.UpdateStatusWithRetry(ctx, e.kube, cr, 3, func(cr *v1alpha1.ServiceBinding) error {
+		accepted = servicebindingclient.RevocationAloneRequested(cr)
+		if accepted {
+			e.keyRotator.AcceptRevocation(cr)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, errUpdateStatus)
+	}
+	if !accepted {
+		return nil
+	}
+	nothingRetired := len(cr.Status.RetiredKeys) == 0
+	if err := e.removeAnnotation(ctx, cr, servicebindingclient.ForceRevocationKey); err != nil {
+		return errors.Wrap(err, errRemoveAnnotation)
+	}
+	if nothingRetired {
+		e.emit(cr, event.Normal(reasonNothingToRevoke, "no retired service bindings to revoke"))
+	}
+	return nil
+}
+
+// removeAnnotation removes the annotation key from cr with an optimistic-lock
+// merge patch. On a conflict it re-fetches cr and retries, up to three
+// attempts; it is done early once the re-fetched object no longer has key.
+func (e *external) removeAnnotation(ctx context.Context, cr *v1alpha1.ServiceBinding, key string) error {
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			if waitErr := reconcilerutil.RetryBackoff(ctx, attempt); waitErr != nil {
+				return waitErr
+			}
+			if getErr := e.kube.Get(ctx, types.NamespacedName{Name: cr.GetName(), Namespace: cr.GetNamespace()}, cr); getErr != nil {
+				return getErr
+			}
+			if _, ok := cr.GetAnnotations()[key]; !ok {
+				return nil
+			}
+		}
+		base := cr.DeepCopy()
+		meta.RemoveAnnotations(cr, key)
+		err = e.kube.Patch(ctx, cr, kubeclient.MergeFromWithOptions(base, kubeclient.MergeFromWithOptimisticLock{}))
+		if !kerrors.IsConflict(err) {
+			return err
+		}
+	}
+	return err
 }
 
 func (e *external) Delete(ctx context.Context, mg resource.Managed) (managed.ExternalDelete, error) {
@@ -582,9 +749,13 @@ func (e *external) DeleteBinding(ctx context.Context, cr *v1alpha1.ServiceBindin
 	return nil
 }
 
-// isRotationEnabled checks if rotation is currently enabled for the service binding
+// isRotationEnabled checks if rotation is currently enabled for the service
+// binding. A pending retirement or a committed pending name also count: a
+// retirement resumed after its trigger was removed (no spec.rotation) must
+// still create a uniquely named binding instead of reusing the old name.
 func (e *external) isRotationEnabled(cr *v1alpha1.ServiceBinding) bool {
-	if metav1.HasAnnotation(cr.ObjectMeta, servicebindingclient.ForceRotationKey) {
+	if metav1.HasAnnotation(cr.ObjectMeta, servicebindingclient.ForceRotationKey) ||
+		metav1.HasAnnotation(cr.ObjectMeta, servicebindingclient.PendingBindingNameKey) {
 		return true
 	}
 
@@ -592,7 +763,7 @@ func (e *external) isRotationEnabled(cr *v1alpha1.ServiceBinding) bool {
 		return true
 	}
 
-	return false
+	return servicebindingclient.RetirementPending(cr)
 }
 
 // generateName generates the target name for the service binding based on rotation settings

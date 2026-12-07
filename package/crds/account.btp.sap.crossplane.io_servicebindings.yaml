@@ -539,7 +539,15 @@ spec:
                       description: The name of the service binding resource
                       type: string
                     retiredDate:
-                      description: The date and time when the resource was retired
+                      description: The date and time when the replacement binding
+                        became active
+                      format: date-time
+                      type: string
+                    revocationRequestedAt:
+                      description: |-
+                        RevocationRequestedAt is set when a force-revocation request covers this
+                        binding. A marked binding is deleted on the next update regardless of
+                        deletionDate.
                       format: date-time
                       type: string
                   required:

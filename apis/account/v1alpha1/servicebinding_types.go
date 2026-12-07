@@ -118,7 +118,7 @@ type RetiredSBResource struct {
 	// The date and time when the resource was created
 	CreatedDate metav1.Time `json:"createdDate"`
 
-	// The date and time when the resource was retired
+	// The date and time when the replacement binding became active
 	RetiredDate metav1.Time `json:"retiredDate"`
 
 	// The date and time when the resource will be deleted.
@@ -138,6 +138,12 @@ type RetiredSBResource struct {
 	// or none has been made yet.
 	// +kubebuilder:validation:Optional
 	LastDeletionError string `json:"lastDeletionError,omitempty"`
+
+	// RevocationRequestedAt is set when a force-revocation request covers this
+	// binding. A marked binding is deleted on the next update regardless of
+	// deletionDate.
+	// +kubebuilder:validation:Optional
+	RevocationRequestedAt *metav1.Time `json:"revocationRequestedAt,omitempty"`
 }
 
 // A ServiceBindingSpec defines the desired state of a ServiceBinding.
