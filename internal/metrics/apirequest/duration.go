@@ -1,4 +1,4 @@
-// Package apirequest records response-header latency for BTP API requests.
+// Package apirequest records HTTP response counts and response-header latency for BTP APIs.
 package apirequest
 
 import (

@@ -9,6 +9,7 @@ No additional provider configuration is required to expose them.
 |---|---|---|
 | [`provider_btp_external_operation_duration_seconds`](#external-operation-duration) | Histogram | Duration and count of Crossplane external operation calls. |
 | [`provider_btp_api_request_attempts_total`](#entitlements-api-request-attempts) | Counter | Entitlements HTTP request attempts by result, including HTTP 429. |
+| [`btp_api_calls_total`](#btp-api-calls-and-logins) | Counter | BTP API HTTP responses by API family, call type and effective status. |
 | [`provider_btp_api_request_duration_seconds`](#btp-api-response-latency) | Histogram | Time to receive headers for matching Entitlements and SaaS Provisioning HTTP responses. |
 | [`provider_btp_entitlement_assignment_cache_lookups_total`](#entitlement-assignment-cache-lookups) | Counter | Assignment cache lookups by hit or miss. |
 | [`provider_btp_entitlement_assignment_fetch_coalesced_total`](#entitlement-assignment-fetch-coalescing) | Counter | Callers that joined an in-flight assignment fetch, by read mode. |
@@ -168,6 +169,51 @@ sum(increase(provider_btp_api_request_attempts_total{service="entitlements"}[5m]
 ```promql
 sum by (operation) (increase(provider_btp_api_request_attempts_total{service="entitlements",result="429"}[5m]))
 ```
+
+## BTP API calls and logins
+
+The counter `btp_api_calls_total{api,type,status}` counts each HTTP response
+received by an instrumented client once. Retries and redirects that make another
+HTTP exchange can each contribute another response. Socket-level retries
+inside the base transport may not be visible.
+
+| `api` | `type="login"` | `type="request"` |
+|---|---|---|
+| `btp-cli` | CLI login routes, including versioned routes. | Other CLI responses from the Terraform provider's injected client. |
+
+The `status` label is a three-digit HTTP code (100–599). For the CLI proxy a
+valid `X-Cpcli-Backend-Status` takes precedence: an outer 200 with backend 403
+counts as 403. Missing or invalid headers fall back to the outer HTTP status.
+If there is no response or no valid status, no sample is recorded. An HTTP
+response can count even if the body later fails to parse; application errors
+inside other HTTP 2xx responses are not visible as status failures.
+
+Series appear on the first matching response and counters reset when the
+provider restarts. URLs, paths, credentials, IDs and error messages are not labels.
+Cached Terraform Configure reuse is not a login. Use the
+[Configure cache metrics](#terraform-configure-cache) for reuse itself.
+
+### Non-2xx response rate
+
+```promql
+sum by (api, type) (rate(btp_api_calls_total{status!~"2[0-9][0-9]"}[5m]))
+```
+
+This includes redirects. It is not a count of all errors, because it excludes
+failures without an HTTP status.
+
+### Logins per request
+
+```promql
+sum by (api) (rate(btp_api_calls_total{type="login"}[5m]))
+/
+(sum by (api) (rate(btp_api_calls_total{type="request"}[5m])) > 0)
+```
+
+The query omits families with no request traffic in the window or no login
+series to match. The ratio measures exchanges, not authentication success or
+cache hit rate. If multiple families share authentication, interpret the login
+rate for the group rather than assuming each consumer must have its own logins.
 
 ## BTP API response latency
 

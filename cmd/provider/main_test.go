@@ -30,6 +30,7 @@ import (
 	"github.com/sap/crossplane-provider-btp/internal/controller/account/subaccount"
 	internalopts "github.com/sap/crossplane-provider-btp/internal/controller/options"
 	controllertest "github.com/sap/crossplane-provider-btp/internal/controller/test"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/externaloperation"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/referenceresolution"
 	"github.com/stretchr/testify/require"
@@ -50,6 +51,57 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
+
+func TestAPICallsMetricsScrape(t *testing.T) {
+	previousRegistry := metrics.Registry
+	metrics.Registry = prometheus.NewPedanticRegistry()
+	t.Cleanup(func() { metrics.Registry = previousRegistry })
+	previousRecorder := apirequest.SwapCallsRecorder(nil)
+	t.Cleanup(func() { apirequest.SwapCallsRecorder(previousRecorder) })
+
+	base := apiCallsTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/login" {
+			return &http.Response{StatusCode: http.StatusForbidden}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK}, nil
+	})
+	transport := apirequest.WrapCalls(base, apirequest.BTPCLI, func(req *http.Request) bool { return req.URL.Path == "/login" }, nil)
+	request := func(path string) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://private.example.test"+path, nil)
+		require.NoError(t, err)
+		resp, err := transport.RoundTrip(req)
+		require.NoError(t, err)
+		require.NotNil(t, resp)
+	}
+	request("/login") // No recorder installed: still delegates without creating a sample.
+	require.NoError(t, installAPICallMetrics(metrics.Registry))
+	require.NotContains(t, scrapeRuntimeMetrics(t), "btp_api_calls_total", "unused collectors do not emit series")
+	var collision prometheus.AlreadyRegisteredError
+	require.ErrorAs(t, installAPICallMetrics(metrics.Registry), &collision)
+	request("/login") // Failed registration did not replace the first recorder.
+	request("/data?id=fixture")
+	request("/data?id=other-fixture")
+
+	family := scrapeRuntimeMetrics(t)["btp_api_calls_total"]
+	require.NotNil(t, family)
+	require.Equal(t, dto.MetricType_COUNTER, family.GetType())
+	require.Len(t, family.Metric, 2)
+	counts := map[string]float64{}
+	for _, metric := range family.Metric {
+		labels := map[string]string{}
+		for _, label := range metric.Label {
+			labels[label.GetName()] = label.GetValue()
+		}
+		require.Len(t, labels, 3)
+		require.Equal(t, "btp-cli", labels["api"])
+		counts[labels["type"]+"/"+labels["status"]] = metric.GetCounter().GetValue()
+	}
+	require.Equal(t, map[string]float64{"login/403": 1, "request/200": 2}, counts)
+}
+
+type apiCallsTestTransport func(*http.Request) (*http.Response, error)
+
+func (f apiCallsTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 type deferringLimiter time.Duration
 

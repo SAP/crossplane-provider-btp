@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +19,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/list"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwprovider "github.com/hashicorp/terraform-plugin-framework/provider"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/sap/crossplane-provider-btp/btp"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/terraformconfigure"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 )
@@ -65,7 +69,7 @@ func newBTPFrameworkProvider() fwprovider.Provider {
 		base = btp.DebugPrintHTTPClient().Transport
 	}
 	hc := &http.Client{Transport: &cliTransport{
-		base:     base,
+		base:     apirequest.WrapCalls(base, apirequest.BTPCLI, isCLILogin, cliMetricStatus),
 		evictSub: p.evictBySubdomain,
 		evictAll: p.evictAll,
 		log:      logging.NewLogrLogger(zap.New(zap.UseDevMode(btp.IsDebug())).WithName("crossplane-provider-btp-cli")),
@@ -100,7 +104,7 @@ func (p *terraformProvider) configure(ctx context.Context, req fwprovider.Config
 	executed := false
 	e.once.Do(func() {
 		executed = true
-		p.Provider.Configure(ctx, req, resp)
+		p.Provider.Configure(withCLILoginPath(ctx, req.Config), req, resp)
 		if resp.Diagnostics.HasError() {
 			// Drop the entry so the next reconcile retries instead of caching an error.
 			p.mu.Lock()
@@ -193,6 +197,46 @@ func (p *terraformProvider) evictAll() {
 	p.entries = map[string]*cacheEntry{}
 	p.mu.Unlock()
 	terraformconfigure.RecordSessionUnauthorizedFallback(removed)
+}
+
+// cliLoginPathKey carries the resolved login path only for the Configure call
+// that authenticates. The injected client is shared across CLI server URLs.
+type cliLoginPathKey struct{}
+
+func withCLILoginPath(ctx context.Context, config tfsdk.Config) context.Context {
+	var server types.String
+	if config.GetAttribute(ctx, path.Root("cli_server_url"), &server).HasError() || server.IsNull() || server.IsUnknown() {
+		return ctx
+	}
+	u, err := url.Parse(server.ValueString())
+	if err != nil {
+		return ctx // Let the SDK handle invalid configuration.
+	}
+	loginPath := u.ResolveReference(&url.URL{Path: "login"}).Path
+	return context.WithValue(ctx, cliLoginPathKey{}, loginPath)
+}
+
+func isCLILogin(req *http.Request) bool {
+	loginPath, _ := req.Context().Value(cliLoginPathKey{}).(string)
+	if loginPath == "" {
+		loginPath = "/login"
+	}
+	// The protocol version is private to the pinned terraform-provider-btp SDK.
+	versioned := loginPath + "/v2.106.1"
+	p := req.URL.Path
+	return p == loginPath || p == versioned || p == versioned+"/idtoken" ||
+		p == versioned+"/browser" || strings.HasPrefix(p, versioned+"/browser/")
+}
+
+// cliMetricStatus reads an optional override without changing logging, session
+// eviction or the HTTP response that the SDK receives.
+func cliMetricStatus(resp *http.Response) int {
+	value := strings.TrimSpace(resp.Header.Get(headerCLIBackendStatus))
+	if len(value) != 3 {
+		return 0
+	}
+	status, _ := strconv.Atoi(value)
+	return status // The recorder requires 100–599 (which also excludes signs).
 }
 
 // cliTransport is the single injection point for all CLI/TF requests. It evicts the session on
