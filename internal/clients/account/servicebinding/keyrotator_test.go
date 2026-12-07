@@ -12,6 +12,7 @@ import (
 
 	"github.com/sap/crossplane-provider-btp/apis/account/v1alpha1"
 	providerv1alpha1 "github.com/sap/crossplane-provider-btp/apis/v1alpha1"
+	"github.com/sap/crossplane-provider-btp/internal"
 )
 
 var (
@@ -159,6 +160,29 @@ func TestSBKeyRotator_RetireBinding(t *testing.T) {
 			want:     false,
 			wantKeys: 0,
 		},
+		{
+			name: "ForceRotation_NoTTL",
+			cr: &v1alpha1.ServiceBinding{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						ForceRotationKey: "true",
+					},
+				},
+				Spec: v1alpha1.ServiceBindingSpec{
+					Rotation: &v1alpha1.RotationParameters{
+						Frequency: &providerv1alpha1.Duration{Duration: time.Hour},
+					},
+				},
+				Status: v1alpha1.ServiceBindingStatus{
+					AtProvider: v1alpha1.ServiceBindingObservation{
+						ID:   "current-id",
+						Name: "current-name",
+					},
+				},
+			},
+			want:     true,
+			wantKeys: 1,
+		},
 	}
 
 	for _, tt := range tests {
@@ -180,6 +204,11 @@ func TestSBKeyRotator_RetireBinding(t *testing.T) {
 				retiredKey := tt.cr.Status.RetiredKeys[len(tt.cr.Status.RetiredKeys)-1]
 				assert.Equal(t, "current-id", retiredKey.ID)
 				assert.Equal(t, "current-name", retiredKey.Name)
+
+				if tt.name == "ForceRotation_NoTTL" {
+					assert.NotNil(t, retiredKey.DeletionDate)
+					assert.WithinDuration(t, time.Now().Add(DefaultRetiredBindingRetention), retiredKey.DeletionDate.Time, time.Second)
+				}
 			}
 		})
 	}
@@ -191,9 +220,10 @@ func TestSBKeyRotator_HasExpiredKeys(t *testing.T) {
 	validTime := now.Add(-30 * time.Minute)
 
 	tests := []struct {
-		name string
-		cr   *v1alpha1.ServiceBinding
-		want bool
+		name             string
+		cr               *v1alpha1.ServiceBinding
+		want             bool
+		wantDeletionDate *time.Time
 	}{
 		{
 			name: "HasExpiredKeys",
@@ -296,6 +326,47 @@ func TestSBKeyRotator_HasExpiredKeys(t *testing.T) {
 			},
 			want: false,
 		},
+		{
+			name: "NoTTL_RetiredWithinRetention",
+			cr: &v1alpha1.ServiceBinding{
+				Spec: v1alpha1.ServiceBindingSpec{
+					Rotation: &v1alpha1.RotationParameters{
+						Frequency: &providerv1alpha1.Duration{Duration: time.Hour},
+					},
+				},
+				Status: v1alpha1.ServiceBindingStatus{
+					RetiredKeys: []*v1alpha1.RetiredSBResource{
+						{
+							ID:          "retired-key",
+							Name:        "retired-name",
+							RetiredDate: metav1.Time{Time: now.Add(-47 * time.Hour)},
+						},
+					},
+				},
+			},
+			want:             false,
+			wantDeletionDate: internal.Ptr(now.Add(-47 * time.Hour).Add(48 * time.Hour)),
+		},
+		{
+			name: "NoTTL_RetiredBeyondRetention",
+			cr: &v1alpha1.ServiceBinding{
+				Spec: v1alpha1.ServiceBindingSpec{
+					Rotation: &v1alpha1.RotationParameters{
+						Frequency: &providerv1alpha1.Duration{Duration: time.Hour},
+					},
+				},
+				Status: v1alpha1.ServiceBindingStatus{
+					RetiredKeys: []*v1alpha1.RetiredSBResource{
+						{
+							ID:          "retired-key",
+							Name:        "retired-name",
+							RetiredDate: metav1.Time{Time: now.Add(-49 * time.Hour)},
+						},
+					},
+				},
+			},
+			want: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -303,6 +374,11 @@ func TestSBKeyRotator_HasExpiredKeys(t *testing.T) {
 			r := NewSBKeyRotator(nil)
 			got := r.HasExpiredKeys(tt.cr)
 			assert.Equal(t, tt.want, got)
+			if tt.wantDeletionDate != nil {
+				assert.NotNil(t, tt.cr.Status.RetiredKeys[0].DeletionDate)
+				assert.True(t, tt.wantDeletionDate.Equal(tt.cr.Status.RetiredKeys[0].DeletionDate.Time),
+					"DeletionDate = %s, want %s", tt.cr.Status.RetiredKeys[0].DeletionDate.Time, *tt.wantDeletionDate)
+			}
 		})
 	}
 }
@@ -435,6 +511,34 @@ func TestSBKeyRotator_DeleteExpiredKeys(t *testing.T) {
 			wantErr:             false,
 			wantDeleteCallCount: 0,
 		},
+		{
+			name: "NoTTL_DeletesOnlyBeyondRetention",
+			cr: &v1alpha1.ServiceBinding{
+				Spec: v1alpha1.ServiceBindingSpec{
+					Rotation: &v1alpha1.RotationParameters{
+						Frequency: &providerv1alpha1.Duration{Duration: time.Hour},
+					},
+				},
+				Status: v1alpha1.ServiceBindingStatus{
+					RetiredKeys: []*v1alpha1.RetiredSBResource{
+						{
+							ID:          "beyond-retention-key",
+							Name:        "beyond-retention-name",
+							RetiredDate: metav1.Time{Time: now.Add(-49 * time.Hour)},
+						},
+						{
+							ID:          "within-retention-key",
+							Name:        "within-retention-name",
+							RetiredDate: metav1.Time{Time: now.Add(-time.Hour)},
+						},
+					},
+				},
+			},
+			mockDeleter:         &MockInstanceDeleter{},
+			wantNewKeysCount:    1,
+			wantErr:             false,
+			wantDeleteCallCount: 1,
+		},
 	}
 
 	for _, tt := range tests {
@@ -468,6 +572,13 @@ func TestSBKeyRotator_DeleteExpiredKeys(t *testing.T) {
 				assert.Len(t, gotKeys, 1)
 				assert.Equal(t, int32(0), gotKeys[0].DeletionAttempts)
 				assert.Empty(t, gotKeys[0].LastDeletionError)
+			}
+
+			// Only the key retired beyond the default retention is deleted;
+			// the recently retired one must survive.
+			if tt.name == "NoTTL_DeletesOnlyBeyondRetention" {
+				assert.Len(t, gotKeys, 1)
+				assert.Equal(t, "within-retention-key", gotKeys[0].ID)
 			}
 		})
 	}
@@ -654,12 +765,77 @@ func TestDeletionDate(t *testing.T) {
 			},
 			expectedTime: baseTime.Add(7*24*time.Hour - time.Hour), // 7 days - 1 hour
 		},
+		{
+			name:         "No TTL: retired binding kept for the default retention",
+			baseTime:     baseTime,
+			rotation:     &v1alpha1.RotationParameters{Frequency: &providerv1alpha1.Duration{Duration: time.Hour}},
+			expectedTime: baseTime.Add(48 * time.Hour),
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := deletionDate(tt.baseTime, tt.rotation)
 			assert.Equal(t, tt.expectedTime, result.Time)
+		})
+	}
+}
+
+func TestSBKeyRotator_ValidateRotationSettings(t *testing.T) {
+	tests := []struct {
+		name            string
+		rotation        *v1alpha1.RotationParameters
+		wantReason      string
+		wantMsgContains []string
+	}{
+		{
+			name:            "NoTTL_ShortFrequency",
+			rotation:        &v1alpha1.RotationParameters{Frequency: &providerv1alpha1.Duration{Duration: time.Hour}},
+			wantReason:      "EnabledWithWarning",
+			wantMsgContains: []string{"48h0m0s", "setting a TTL"},
+		},
+		{
+			name:       "NoTTL_LongFrequency",
+			rotation:   &v1alpha1.RotationParameters{Frequency: &providerv1alpha1.Duration{Duration: 48 * time.Hour}},
+			wantReason: "Enabled",
+		},
+		{
+			name: "TTL_Normal",
+			rotation: &v1alpha1.RotationParameters{
+				Frequency: &providerv1alpha1.Duration{Duration: 6 * time.Hour},
+				TTL:       &providerv1alpha1.Duration{Duration: 24 * time.Hour},
+			},
+			wantReason:      "EnabledWithWarning",
+			wantMsgContains: []string{"TTL=24h0m0s", "reducing TTL"},
+		},
+		{
+			name: "TTL_Close",
+			rotation: &v1alpha1.RotationParameters{
+				Frequency: &providerv1alpha1.Duration{Duration: 12 * time.Hour},
+				TTL:       &providerv1alpha1.Duration{Duration: 24 * time.Hour},
+			},
+			wantReason: "Enabled",
+		},
+		{
+			name:       "Disabled",
+			rotation:   nil,
+			wantReason: "Disabled",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cr := &v1alpha1.ServiceBinding{
+				Spec: v1alpha1.ServiceBindingSpec{Rotation: tt.rotation},
+			}
+
+			NewSBKeyRotator(nil).ValidateRotationSettings(cr)
+
+			cond := cr.Status.GetCondition(TypeRotationStatus)
+			assert.Equal(t, tt.wantReason, string(cond.Reason))
+			for _, want := range tt.wantMsgContains {
+				assert.Contains(t, cond.Message, want)
+			}
 		})
 	}
 }

@@ -31,6 +31,10 @@ const (
 	errDeleteRetiredKey = "cannot delete retired key"
 )
 
+// DefaultRetiredBindingRetention is how long a retired binding is kept before
+// deletion when spec.rotation.ttl is unset.
+const DefaultRetiredBindingRetention = 48 * time.Hour
+
 // ErrVerifyTransient signals that a retired binding's deletion could not be
 // verified because the verification read-back itself failed with a transient
 // API error, as opposed to the binding provably still existing. Callers
@@ -143,6 +147,9 @@ func (r *SBKeyRotator) RetireBinding(cr *v1alpha1.ServiceBinding) bool {
 }
 
 func deletionDate(base time.Time, r *v1alpha1.RotationParameters) *v1.Time {
+	if r.TTL == nil {
+		return internal.Ptr(v1.NewTime(base.Add(DefaultRetiredBindingRetention)))
+	}
 	return internal.Ptr(v1.NewTime(base.Add(r.TTL.Duration - r.Frequency.Duration)))
 }
 
@@ -168,12 +175,22 @@ func (r *SBKeyRotator) ValidateRotationSettings(cr *v1alpha1.ServiceBinding) {
 	}
 
 	rotation := cr.Spec.Rotation
-	ttl := rotation.TTL.Duration
 	frequency := rotation.Frequency.Duration
 
-	// Calculate potential maximum instances: TTL / frequency
+	// Without a TTL a binding is active for one rotation period and then kept
+	// for the default retention after its retirement.
+	lifetime := frequency + DefaultRetiredBindingRetention
+	ttlDesc := fmt.Sprintf("unset (retired bindings are deleted %s after retirement)", DefaultRetiredBindingRetention.String())
+	hint := "Consider setting a TTL or increasing frequency"
+	if rotation.TTL != nil {
+		hint = "Consider reducing TTL or increasing frequency"
+		lifetime = rotation.TTL.Duration
+		ttlDesc = lifetime.String()
+	}
+
+	// Calculate potential maximum instances: lifetime / frequency
 	// We allow some floating point imprecision, so we check if it would result in more than 2 instances
-	maxInstances := float64(ttl) / float64(frequency)
+	maxInstances := float64(lifetime) / float64(frequency)
 
 	if maxInstances > 2.0 {
 		cr.Status.SetConditions(xpv1.Condition{
@@ -183,10 +200,11 @@ func (r *SBKeyRotator) ValidateRotationSettings(cr *v1alpha1.ServiceBinding) {
 			Reason:             "EnabledWithWarning",
 			Message: fmt.Sprintf(
 				"Key rotation is enabled but current settings (TTL=%s, frequency=%s) may result in up to %d parallel service binding instances. "+
-					"Consider reducing TTL or increasing frequency to avoid resource overhead.",
-				ttl.String(),
+					"%s to avoid resource overhead.",
+				ttlDesc,
 				frequency.String(),
 				int(maxInstances),
+				hint,
 			),
 		})
 	} else {

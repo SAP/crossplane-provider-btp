@@ -76,7 +76,7 @@ type RotationParameters struct {
 	Frequency *providerv1alpha1.Duration `json:"frequency"`
 
 	// TTL (Time-To-Live) defines the total time a credential is valid for before it is deleted.
-	// Must be >= frequency
+	// Must be >= frequency. If unset, a retired credential is deleted 48h after it was retired.
 	// +kubebuilder:validation:Optional
 	TTL *providerv1alpha1.Duration `json:"ttl,omitempty"`
 }

@@ -23,7 +23,7 @@ Secret Rotation should be solved in a standardized manner for all Cloud Orchestr
 
 ### Spec
 
-The configuration and usage for the end-user should be made as simple and straight forward as possible, while the logic is handled by the controller internally. This is why the rotation can be configured by just two paramters in `.spec.rotation`, namely `ttl` (time to live) and `frequency`. Both `ttl` and `frequency` are required fields. If `.spec.rotation` is not defined, then the rotation mechanism is considered disabled. Example spec:
+The configuration and usage for the end-user should be made as simple and straight forward as possible, while the logic is handled by the controller internally. This is why the rotation can be configured by just two paramters in `.spec.rotation`, namely `ttl` (time to live) and `frequency`. `frequency` is required. Without `ttl`, a retired instance is deleted 48 hours after its retirement. If `.spec.rotation` is not defined, then the rotation mechanism is considered disabled. Example spec:
 
 ```yaml
 apiVersion: account.btp.sap.crossplane.io/v1alpha1
