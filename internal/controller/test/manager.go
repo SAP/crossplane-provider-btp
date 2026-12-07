@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource/fake"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/statemetrics"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/config"
@@ -16,15 +17,19 @@ import (
 // starting watches, servers, or background workers.
 type Manager struct {
 	fake.Manager
-	Controllers []controller.Controller
+	Controllers    []controller.Controller
+	StateRecorders []*statemetrics.MRStateRecorder
 }
 
 func (m *Manager) Add(r manager.Runnable) error {
-	c, ok := r.(controller.Controller)
-	if !ok {
-		return fmt.Errorf("expected a controller, got %T", r)
+	switch r := r.(type) {
+	case controller.Controller:
+		m.Controllers = append(m.Controllers, r)
+	case *statemetrics.MRStateRecorder:
+		m.StateRecorders = append(m.StateRecorders, r)
+	default:
+		return fmt.Errorf("expected a controller or managed resource state recorder, got %T", r)
 	}
-	m.Controllers = append(m.Controllers, c)
 	return nil
 }
 

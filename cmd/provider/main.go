@@ -9,6 +9,7 @@ import (
 
 	"github.com/alecthomas/kingpin/v2"
 	tjcontroller "github.com/crossplane/upjet/v2/pkg/controller"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sap/crossplane-provider-btp/btp"
 	"github.com/sap/crossplane-provider-btp/config"
 	"github.com/sap/crossplane-provider-btp/internal/clients/tfclient"
@@ -33,6 +34,8 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/feature"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/ratelimiter"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/statemetrics"
 	internalopts "github.com/sap/crossplane-provider-btp/internal/controller/options"
 
 	"github.com/sap/crossplane-provider-btp/apis"
@@ -167,9 +170,29 @@ func main() {
 
 	terraform := terraformControllerOptions(log, externalOperations, pollIntervals, maxReconcileRate, *pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, backoffBase, backoffMax, enableManagementPolicies)
 	native := nativeControllerOptions(log, externalOperations, pollIntervals, asyncCompletion, referenceResolution, maxReconcileRate, pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, reconcileTimeout, backoffBase, backoffMax, enableManagementPolicies)
+	metricOptions, err := managedResourceMetricOptions(metrics.Registry)
+	kingpin.FatalIfError(err, "Cannot register managed resource metrics")
+	terraform.MetricOptions = metricOptions
+	native.MetricOptions = metricOptions
 	kingpin.FatalIfError(setupControllers(mgr, terraform, native), "Cannot setup controllers")
 
 	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")
+}
+
+func managedResourceMetricOptions(reg prometheus.Registerer) (*controller.MetricOptions, error) {
+	lifecycle := managed.NewMRMetricRecorder()
+	state := statemetrics.NewMRStateMetrics()
+	if err := reg.Register(lifecycle); err != nil {
+		return nil, fmt.Errorf("register managed resource lifecycle metrics: %w", err)
+	}
+	if err := reg.Register(state); err != nil {
+		return nil, fmt.Errorf("register managed resource state metrics: %w", err)
+	}
+	return &controller.MetricOptions{
+		MRMetrics:               lifecycle,
+		MRStateMetrics:          state,
+		PollStateMetricInterval: time.Minute,
+	}, nil
 }
 
 func setupControllers(mgr manager.Manager, terraform internalopts.UpjetOptions, native internalopts.CrossplaneOptions) error {

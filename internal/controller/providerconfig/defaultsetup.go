@@ -2,11 +2,13 @@ package providerconfig
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/event"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/ratelimiter"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/statemetrics"
 	internalopts "github.com/sap/crossplane-provider-btp/internal/controller/options"
 	"github.com/sap/crossplane-provider-btp/internal/features"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -59,6 +61,10 @@ func DefaultSetup(mgr ctrl.Manager, o internalopts.CrossplaneOptions, object cli
 		opts = append(opts, managed.WithTimeout(o.ReconcileTimeout))
 	}
 	opts = append(opts, o.PollReconcilerOptions(gvk.Kind)...)
+	opts, err := managedMetricOptions(mgr, o, gvk, opts)
+	if err != nil {
+		return err
+	}
 
 	r := managed.NewReconciler(mgr, resource.ManagedKind(gvk), opts...)
 
@@ -95,6 +101,10 @@ func DefaultSetupWithoutDefaultInitializer(mgr ctrl.Manager, o internalopts.Cros
 		opts = append(opts, managed.WithTimeout(o.ReconcileTimeout))
 	}
 	opts = append(opts, o.PollReconcilerOptions(gvk.Kind)...)
+	opts, err := managedMetricOptions(mgr, o, gvk, opts)
+	if err != nil {
+		return err
+	}
 	opts = append(opts, extraOpts...)
 
 	r := managed.NewReconciler(mgr, resource.ManagedKind(gvk), opts...)
@@ -105,6 +115,37 @@ func DefaultSetupWithoutDefaultInitializer(mgr ctrl.Manager, o internalopts.Cros
 		For(object).
 		WithEventFilter(resource.DesiredStateChanged()).
 		Complete(ratelimiter.NewReconciler(name, r, o.ManagedRateLimiter(name)))
+}
+
+// managedMetricOptions mirrors Upjet's managed lifecycle and state recorder wiring.
+func managedMetricOptions(mgr ctrl.Manager, o internalopts.CrossplaneOptions, gvk schema.GroupVersionKind, opts []managed.ReconcilerOption) ([]managed.ReconcilerOption, error) {
+	m := o.MetricOptions
+	if m == nil {
+		return opts, nil
+	}
+	if m.MRMetrics != nil {
+		opts = append(opts, managed.WithMetricRecorder(m.MRMetrics))
+	}
+	if m.MRStateMetrics == nil {
+		return opts, nil
+	}
+
+	listGVK := gvk.GroupVersion().WithKind(gvk.Kind + "List")
+	if m.PollStateMetricInterval <= 0 {
+		return nil, fmt.Errorf("register state recorder for %s: poll interval must be positive", listGVK)
+	}
+	obj, err := mgr.GetScheme().New(listGVK)
+	if err != nil {
+		return nil, fmt.Errorf("resolve managed list for %s: %w", listGVK, err)
+	}
+	list, ok := obj.(resource.ManagedList)
+	if !ok {
+		return nil, fmt.Errorf("resolve managed list for %s: %T does not implement resource.ManagedList", listGVK, obj)
+	}
+	if err := mgr.Add(statemetrics.NewMRStateRecorder(mgr.GetClient(), o.Logger, m.MRStateMetrics, list, m.PollStateMetricInterval)); err != nil {
+		return nil, fmt.Errorf("register state recorder for %s: %w", listGVK, err)
+	}
+	return opts, nil
 }
 
 func enableBetaManagementPolicies(enable bool) managed.ReconcilerOption {

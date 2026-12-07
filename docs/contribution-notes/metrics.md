@@ -2,7 +2,8 @@
 
 The BTP provider exposes these provider-specific Prometheus metrics on its
 existing `/metrics` endpoint alongside the standard runtime and reconcile
-metrics. No additional provider configuration is required to expose them.
+metrics, including [managed resource metrics](#managed-resource-state-and-lifecycle).
+No additional provider configuration is required to expose them.
 
 | Metric | Type | What it measures |
 |---|---|---|
@@ -19,6 +20,35 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_reference_resolution_duration_seconds`](#reference-resolution-duration) | Histogram | Duration and count of native ServiceManager and CloudManagement reference resolver calls. |
 | [`provider_btp_terraform_configure_calls_total`](#terraform-configure-cache) | Counter | Completed Terraform Configure wrapper calls by execution or reuse path. |
 | [`provider_btp_terraform_configure_cache_evictions_total`](#terraform-configure-cache) | Counter | Terraform Configure cache entries removed after a session HTTP 401, by reason. |
+
+## Managed resource state and lifecycle
+
+Crossplane runtime metrics cover managed resources reconciled by both native
+and Upjet controllers. The `gvk` label is the resource's Kubernetes group,
+version and kind. ProviderConfig and ResourceUsage are not managed resources
+and do not have these series.
+
+| Metric | Type | What it measures |
+|---|---|---|
+| `crossplane_managed_resource_exists` | Gauge | Kubernetes managed resource objects, not objects that exist in BTP. |
+| `crossplane_managed_resource_ready` | Gauge | Managed resource objects with `Ready=True`. |
+| `crossplane_managed_resource_synced` | Gauge | Managed resource objects with `Synced=True`, counted independently of Ready. |
+| `crossplane_managed_resource_first_time_to_reconcile_seconds` | Histogram | Time since object creation when the reconciler sees its Synced condition as Unknown. |
+| `crossplane_managed_resource_first_time_to_readiness_seconds` | Histogram | Time since object creation when the runtime first records Ready=True on an up-to-date reconcile. |
+| `crossplane_managed_resource_drift_seconds` | Histogram | Time since the prior successful observation or drift correction recorded by this process, sampled after a successful external Update. Failed updates and drift with no prior in-process observation are not sampled. |
+| `crossplane_managed_resource_deletion_seconds` | Histogram | Time since the Kubernetes deletion timestamp when the reconciler completes managed deletion. |
+
+One recorder per managed GVK reads the manager cache every minute, independently
+of the reconcile poll interval. Gauges first appear after a successful poll;
+an empty list produces zeroes. With leader election enabled they are recorded
+by the active leader. Without leader election, replicas can report the same
+objects: use `max by (gvk)` rather than summing the replica gauges.
+
+Histograms appear after qualifying reconcile events, not on scrape. Their
+buckets and timing history are process-local and reset on restart. Use rates
+of buckets, counts or sums before aggregating across instances. The pinned
+runtime keys its readiness and drift tracking by object name, so objects with
+the same name across GVKs can affect one another's timing attribution.
 
 ## External operation duration
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,8 +10,10 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource/fake"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/statemetrics"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/prometheus/client_golang/prometheus"
@@ -31,12 +34,16 @@ import (
 	"github.com/sap/crossplane-provider-btp/internal/metrics/referenceresolution"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -67,6 +74,7 @@ func TestSetupControllersExposesReconcileDeferrals(t *testing.T) {
 	terraform.GlobalRateLimiter = deferringLimiter(terraformDelay)
 	native.GlobalRateLimiter = deferringLimiter(nativeDelay)
 	require.NoError(t, setupControllers(mgr, terraform, native))
+	require.Empty(t, mgr.StateRecorders, "no state pollers without metric options")
 	for _, c := range mgr.Controllers {
 		result, err := c.Reconcile(t.Context(), reconcile.Request{NamespacedName: client.ObjectKey{Name: "test-resource"}})
 		require.NoError(t, err)
@@ -93,6 +101,205 @@ func TestSetupControllersExposesReconcileDeferrals(t *testing.T) {
 		}
 	}
 	require.Empty(t, want, "missing managed controller series")
+}
+
+func TestManagedResourceMetricsScrape(t *testing.T) {
+	previousRegistry := metrics.Registry
+	metrics.Registry = prometheus.NewRegistry()
+	t.Cleanup(func() { metrics.Registry = previousRegistry })
+	metricOptions, err := managedResourceMetricOptions(metrics.Registry)
+	require.NoError(t, err)
+	require.Equal(t, time.Minute, metricOptions.PollStateMetricInterval)
+	_, err = managedResourceMetricOptions(metrics.Registry)
+	var collision prometheus.AlreadyRegisteredError
+	require.ErrorAs(t, err, &collision)
+	require.ErrorContains(t, err, "register managed resource lifecycle metrics")
+
+	stateOnly := prometheus.NewRegistry()
+	require.NoError(t, stateOnly.Register(statemetrics.NewMRStateMetrics()))
+	_, err = managedResourceMetricOptions(stateOnly)
+	require.ErrorAs(t, err, &collision)
+	require.ErrorContains(t, err, "register managed resource state metrics")
+
+	scheme := runtime.NewScheme()
+	require.NoError(t, apis.AddToScheme(scheme))
+	gvks := []schema.GroupVersionKind{account.SubaccountGroupVersionKind, account.DirectoryEntitlement_GroupVersionKind}
+	var empty bool
+	mgr := &controllertest.Manager{Manager: fake.Manager{Scheme: scheme, Client: &test.MockClient{
+		MockScheme: test.NewMockSchemeFn(scheme),
+		MockList: func(_ context.Context, list client.ObjectList, _ ...client.ListOption) error {
+			listGVK, err := apiutil.GVKForObject(list, scheme)
+			require.NoError(t, err)
+			for _, gvk := range gvks {
+				if !empty && listGVK == gvk.GroupVersion().WithKind(gvk.Kind+"List") {
+					ready, err := scheme.New(gvk)
+					require.NoError(t, err)
+					ready.(resource.Managed).SetConditions(xpv2.Available(), xpv2.ReconcileError(errors.New("not synced")))
+					synced, err := scheme.New(gvk)
+					require.NoError(t, err)
+					synced.(resource.Managed).SetConditions(xpv2.Unavailable(), xpv2.ReconcileSuccess())
+					return apimeta.SetList(list, []runtime.Object{ready, synced})
+				}
+			}
+			return apimeta.SetList(list, nil)
+		},
+		MockGet: func(_ context.Context, key client.ObjectKey, obj client.Object) error {
+			// Only these managed objects exist. Deletion skips reference resolution;
+			// missing configuration/usage prevents either connector from calling BTP.
+			for _, gvk := range gvks {
+				objGVK, err := apiutil.GVKForObject(obj, scheme)
+				if err != nil || objGVK != gvk || key.Name != gvk.Kind+"-detected" {
+					continue
+				}
+				mg := obj.(resource.Managed)
+				mg.GetObjectKind().SetGroupVersionKind(gvk)
+				mg.SetName(key.Name)
+				mg.SetCreationTimestamp(metav1.NewTime(time.Now().Add(-time.Minute)))
+				now := metav1.Now()
+				mg.SetDeletionTimestamp(&now)
+				mg.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionAll})
+				meta.SetExternalName(mg, key.Name)
+				return nil
+			}
+			return apierrors.NewNotFound(schema.GroupResource{}, key.Name)
+		},
+		MockStatusUpdate: test.NewMockSubResourceUpdateFn(nil),
+	}}}
+	log := logging.NewNopLogger()
+	rps, poll, base, max, timeout, managementPolicies := 3, time.Minute, time.Second, time.Minute, time.Minute, true
+	terraform := terraformControllerOptions(log, nil, nil, &rps, poll, 0, 0, 0, &base, &max, &managementPolicies)
+	native := nativeControllerOptions(log, nil, nil, nil, nil, &rps, &poll, 0, 0, 0, &timeout, &base, &max, &managementPolicies)
+	terraform.MetricOptions, native.MetricOptions = metricOptions, metricOptions
+	terraform.GlobalRateLimiter, native.GlobalRateLimiter = admittingLimiter{}, admittingLimiter{}
+	require.NoError(t, setupControllers(mgr, terraform, native))
+	require.Len(t, mgr.StateRecorders, 23)
+
+	recordState := func() {
+		for _, recorder := range mgr.StateRecorders {
+			require.NoError(t, recorder.Record(t.Context()))
+		}
+	}
+	recordState()
+	families := scrapeRuntimeMetrics(t)
+	for _, gvk := range gvks {
+		requireManagedState(t, families, gvk.String(), 2, 1, 1)
+		req := reconcile.Request{NamespacedName: client.ObjectKey{Name: gvk.Kind + "-detected"}}
+		for _, c := range mgr.Controllers {
+			_, err := c.Reconcile(t.Context(), req)
+			require.NoError(t, err)
+		}
+	}
+
+	empty = true
+	recordState()
+	families = scrapeRuntimeMetrics(t)
+	var detectionLabels []string
+	for _, gvk := range gvks {
+		requireManagedState(t, families, gvk.String(), 0, 0, 0)
+		detectionLabels = append(detectionLabels, gvk.String())
+	}
+	detection := "crossplane_managed_resource_first_time_to_reconcile_seconds"
+	requireManagedTiming(t, families, detection, detectionLabels...)
+	requireManagedLifecycleMetrics(t, scheme, metricOptions.MRMetrics)
+}
+
+func requireManagedState(t *testing.T, families map[string]*dto.MetricFamily, gvk string, exists, ready, synced float64) {
+	t.Helper()
+	for suffix, want := range map[string]float64{"exists": exists, "ready": ready, "synced": synced} {
+		family := families["crossplane_managed_resource_"+suffix]
+		require.NotNil(t, family)
+		require.Equal(t, dto.MetricType_GAUGE, family.GetType())
+		require.Len(t, family.GetMetric(), 23)
+		found := false
+		for _, metric := range family.GetMetric() {
+			if metricLabels(metric)["gvk"] != gvk {
+				continue
+			}
+			require.False(t, found, "duplicate series for %s", gvk)
+			require.Equal(t, map[string]string{"gvk": gvk}, metricLabels(metric))
+			require.Equal(t, want, metric.GetGauge().GetValue(), "%s %s", gvk, suffix)
+			found = true
+		}
+		require.True(t, found, "missing %s %s", gvk, suffix)
+	}
+}
+
+func requireManagedTiming(t *testing.T, families map[string]*dto.MetricFamily, name string, gvks ...string) {
+	t.Helper()
+	family := families[name]
+	require.NotNil(t, family, name)
+	require.Equal(t, dto.MetricType_HISTOGRAM, family.GetType())
+	var got []string
+	for _, sample := range family.GetMetric() {
+		labels := metricLabels(sample)
+		require.Equal(t, map[string]string{"gvk": labels["gvk"]}, labels)
+		got = append(got, labels["gvk"])
+		require.Equal(t, uint64(1), sample.GetHistogram().GetSampleCount(), name)
+		require.Positive(t, sample.GetHistogram().GetSampleSum(), name)
+	}
+	require.ElementsMatch(t, gvks, got, name)
+}
+
+func requireManagedLifecycleMetrics(t *testing.T, scheme *runtime.Scheme, recorder managed.MetricRecorder) {
+	t.Helper()
+	const readiness = "crossplane_managed_resource_first_time_to_readiness_seconds"
+	const drift = "crossplane_managed_resource_drift_seconds"
+	gvk := account.SubaccountGroupVersionKind
+	obj := &account.Subaccount{ObjectMeta: metav1.ObjectMeta{
+		Name: "lifecycle", CreationTimestamp: metav1.NewTime(time.Now().Add(-time.Minute)),
+		Finalizers: []string{managed.FinalizerName},
+	}}
+	meta.SetExternalName(obj, "observed-subaccount")
+	kube := fakeclient.NewClientBuilder().WithScheme(scheme).WithObjects(obj).WithStatusSubresource(obj).
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := c.Get(ctx, key, obj, opts...); err != nil {
+				return err
+			}
+			obj.GetObjectKind().SetGroupVersionKind(gvk) // Match the manager cache's typed Get behavior.
+			return nil
+		}}).Build()
+	upToDate, updates := true, 0
+	external := managed.ExternalClientFns{
+		ObserveFn: func(_ context.Context, mg resource.Managed) (managed.ExternalObservation, error) {
+			mg.SetConditions(xpv2.Available())
+			return managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: upToDate}, nil
+		},
+		UpdateFn: func(context.Context, resource.Managed) (managed.ExternalUpdate, error) {
+			updates++
+			if updates == 1 {
+				return managed.ExternalUpdate{}, errors.New("test update failed")
+			}
+			return managed.ExternalUpdate{}, nil
+		},
+		DisconnectFn: func(context.Context) error { return nil },
+	}
+	r := managed.NewReconciler(&fake.Manager{Scheme: scheme, Client: kube}, resource.ManagedKind(gvk),
+		managed.WithMetricRecorder(recorder), managed.WithInitializers(),
+		managed.WithReferenceResolver(managed.ReferenceResolverFn(func(context.Context, resource.Managed) error { return nil })),
+		managed.WithExternalConnector(managed.ExternalConnectorFn(func(context.Context, resource.Managed) (managed.ExternalClient, error) {
+			return external, nil
+		})),
+	)
+	reconcileOnce := func() {
+		_, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(obj)})
+		require.NoError(t, err)
+	}
+	reconcileOnce()
+	require.NoError(t, kube.Get(t.Context(), client.ObjectKeyFromObject(obj), obj))
+	require.Equal(t, corev1.ConditionTrue, obj.GetCondition(xpv2.TypeReady).Status)
+	require.Equal(t, corev1.ConditionTrue, obj.GetCondition(xpv2.TypeSynced).Status)
+	reconcileOnce() // Another stable observation must not emit a second readiness sample.
+	upToDate = false
+	reconcileOnce()
+	require.Equal(t, 1, updates)
+	families := scrapeRuntimeMetrics(t)
+	requireManagedTiming(t, families, readiness, gvk.String())
+	require.NotContains(t, families, drift)
+	reconcileOnce()
+	require.Equal(t, 2, updates)
+	families = scrapeRuntimeMetrics(t)
+	requireManagedTiming(t, families, readiness, gvk.String())
+	requireManagedTiming(t, families, drift, gvk.String())
 }
 
 type admittingLimiter struct{}

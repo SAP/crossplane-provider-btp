@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	xpcontroller "github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
@@ -12,6 +13,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	xpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource/fake"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/statemetrics"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
 	ujconfig "github.com/crossplane/upjet/v2/pkg/config"
 	tjcontroller "github.com/crossplane/upjet/v2/pkg/controller"
@@ -43,6 +45,8 @@ func TestUpjetSetupExternalOperations(t *testing.T) {
 	m := &controllertest.Manager{Manager: fake.Manager{
 		Scheme: scheme,
 		Client: &test.MockClient{
+			MockScheme: func() *runtime.Scheme { return scheme },
+			MockList:   test.NewMockListFn(nil),
 			MockGet: func(_ context.Context, key client.ObjectKey, obj client.Object) error {
 				if _, ok := obj.(*provider.ProviderConfig); ok {
 					providerConfigLookedUp = true
@@ -78,12 +82,13 @@ func TestUpjetSetupExternalOperations(t *testing.T) {
 	require.NoError(t, upjetRegistry.Register(ujmetrics.ExternalAPITime))
 	before := upjetConnectSamples(t, upjetRegistry)
 
+	stateMetrics := statemetrics.NewMRStateMetrics()
 	require.NoError(t, Setup(m, internalopts.UpjetOptions{
 		Options: tjcontroller.Options{
 			Options: xpcontroller.Options{
 				Logger:            logging.NewNopLogger(),
 				GlobalRateLimiter: ratelimiter.NewGlobal(10),
-				MetricOptions:     &xpcontroller.MetricOptions{MRMetrics: mrMetrics},
+				MetricOptions:     &xpcontroller.MetricOptions{MRMetrics: mrMetrics, MRStateMetrics: stateMetrics, PollStateMetricInterval: time.Minute},
 			},
 			Provider: &ujconfig.Provider{Resources: map[string]*ujconfig.Resource{
 				"btp_directory_entitlement":             {},
@@ -104,6 +109,7 @@ func TestUpjetSetupExternalOperations(t *testing.T) {
 		"SubaccountServiceBroker", "SubaccountTrustConfiguration",
 	}
 	require.Len(t, m.Controllers, len(kinds)+1) // Includes the bookkeeping controller.
+	requireStateRecorders(t, m, stateMetrics, kinds, false)
 	for _, c := range m.Controllers {
 		_, err := c.Reconcile(t.Context(), reconcile.Request{NamespacedName: client.ObjectKey{Name: name}})
 		require.NoError(t, err)
