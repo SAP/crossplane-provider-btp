@@ -2,15 +2,17 @@ package rolecollectionuserassignment
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 
 	"golang.org/x/oauth2/clientcredentials"
 
+	"github.com/sap/crossplane-provider-btp/btp"
 	"github.com/sap/crossplane-provider-btp/internal"
-	"github.com/sap/crossplane-provider-btp/internal/clients/security"
-	xsuaa "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-xsuaa-service-api-go/pkg"
-
 	"github.com/sap/crossplane-provider-btp/internal/clients/cccache"
+	"github.com/sap/crossplane-provider-btp/internal/clients/security"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
+	xsuaa "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-xsuaa-service-api-go/pkg"
 )
 
 // Constants for group comparison
@@ -31,7 +33,10 @@ func NewXsuaaGroupRoleAssigner(ctx context.Context, clientId, clientSecret, toke
 	apiClientConfig := xsuaa.NewConfiguration()
 	apiClientConfig.Host = smURL.Host
 	apiClientConfig.Scheme = smURL.Scheme
-	apiClientConfig.HTTPClient = cccache.HTTPClient(ctx, &config)
+	shared := cccache.HTTPClient(ctx, &config, apirequest.XSUAA)
+	apiClientConfig.HTTPClient = btp.WrapOAuthAPITransport(shared, func(base http.RoundTripper) http.RoundTripper {
+		return apirequest.WrapCalls(base, apirequest.XSUAA, nil, nil)
+	})
 
 	groupApi := xsuaa.NewAPIClient(apiClientConfig).IdpRoleCollectionAPI
 

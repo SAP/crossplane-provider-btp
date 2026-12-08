@@ -2,15 +2,21 @@ package rolecollection
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
 	"github.com/google/go-cmp/cmp"
 	"github.com/sap/crossplane-provider-btp/apis/security/v1alpha1"
 	"github.com/sap/crossplane-provider-btp/internal"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest/apirequesttest"
 	xsuaa "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-xsuaa-service-api-go/pkg"
 	"github.com/sap/crossplane-provider-btp/internal/testutils"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var apiRoleCollection = xsuaa.RoleCollection{
@@ -23,6 +29,43 @@ var apiRoleCollection = xsuaa.RoleCollection{
 			RoleTemplateName:  internal.Ptr("name-viewer"),
 		},
 	},
+}
+
+func TestHTTPMetrics(t *testing.T) {
+	const api = "xsuaa"
+	const tokenPath = "/auth/custom-grant"
+	reg := apirequesttest.InstallCalls(t)
+	var tokens, data atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == tokenPath:
+			tokens.Add(1)
+			_, _ = w.Write([]byte(`{"access_token":"fake-token","token_type":"Bearer","expires_in":3600}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/sap/rest/authorization/v2/rolecollections/collection":
+			data.Add(1)
+			assert.Equal(t, "Bearer fake-token", r.Header.Get("Authorization"))
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	client := NewXsuaaRoleCollectionMaintainer(t.Context(), "test-id", "test-secret", srv.URL+tokenPath, srv.URL)
+	for range 2 {
+		got, err := client.GenerateObservation(t.Context(), "collection")
+		require.NoError(t, err, "404 still means absent")
+		require.Nil(t, got.Name)
+	}
+	require.EqualValues(t, 1, tokens.Load())
+	require.EqualValues(t, 2, data.Load())
+
+	apirequesttest.AssertCalls(t, reg, map[apirequesttest.Call]int64{
+		{API: api, Type: "login", Status: "200"}:   tokens.Load(),
+		{API: api, Type: "request", Status: "404"}: data.Load(),
+	})
 }
 
 func TestGenerateObservation(t *testing.T) {

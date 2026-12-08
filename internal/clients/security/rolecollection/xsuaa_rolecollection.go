@@ -2,17 +2,19 @@ package rolecollection
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"reflect"
 
 	"golang.org/x/oauth2/clientcredentials"
 
 	"github.com/sap/crossplane-provider-btp/apis/security/v1alpha1"
+	"github.com/sap/crossplane-provider-btp/btp"
 	"github.com/sap/crossplane-provider-btp/internal"
-	"github.com/sap/crossplane-provider-btp/internal/clients/security"
-	xsuaa "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-xsuaa-service-api-go/pkg"
-
 	"github.com/sap/crossplane-provider-btp/internal/clients/cccache"
+	"github.com/sap/crossplane-provider-btp/internal/clients/security"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
+	xsuaa "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-xsuaa-service-api-go/pkg"
 )
 
 // NewXsuaaRoleCollectionMaintainer initializes new XsuaaRoleCollectionMaintainer with auth configuration
@@ -28,7 +30,10 @@ func NewXsuaaRoleCollectionMaintainer(ctx context.Context, clientId, clientSecre
 	apiClientConfig := xsuaa.NewConfiguration()
 	apiClientConfig.Host = smURL.Host
 	apiClientConfig.Scheme = smURL.Scheme
-	apiClientConfig.HTTPClient = cccache.HTTPClient(ctx, &config)
+	shared := cccache.HTTPClient(ctx, &config, apirequest.XSUAA)
+	apiClientConfig.HTTPClient = btp.WrapOAuthAPITransport(shared, func(base http.RoundTripper) http.RoundTripper {
+		return apirequest.WrapCalls(base, apirequest.XSUAA, nil, nil)
+	})
 
 	roleCollectionApi := xsuaa.NewAPIClient(apiClientConfig).RolecollectionsAPI
 

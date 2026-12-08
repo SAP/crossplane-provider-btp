@@ -183,7 +183,9 @@ inside the base transport may not be visible.
 | `cis-accounts` | OAuth token exchanges shared by Accounts, Entitlements, and Provisioning. | CIS Accounts API responses. |
 | `cis-entitlements` | Counted under `cis-accounts`. | CIS Entitlements API responses. |
 | `cis-provisioning` | Counted under `cis-accounts`. | CIS Provisioning API responses. |
+| `cis-saas-provisioning` | Token exchanges for credential-cache entries created by SaaS Provisioning. | SaaS Provisioning API responses. |
 | `service-manager` | OAuth token exchange at the configured token path or `/oauth/token`. | Service Manager API responses. |
+| `xsuaa` | Token exchanges for credential-cache entries created by XSUAA. | XSUAA role collection and user/group assignment API responses. |
 | `destination` | OAuth token exchange at the configured token path or `/oauth/token`. | Destination and certificate API responses. |
 | `cf` | UAA token exchanges, including reauthentication. | CF API responses, including discovery and requests replayed after a 401. |
 
@@ -228,6 +230,20 @@ For Accounts, Entitlements, and Provisioning, divide the `cis-accounts` login
 rate by the combined request rate of all three. The per-API query above uses
 only Accounts requests in that denominator, and Entitlements and Provisioning
 do not have their own login series.
+
+SaaS Provisioning and XSUAA can reuse the same token when their OAuth
+configurations match. The family that creates a cache entry owns its login
+samples for the lifetime of that entry, including failed exchanges and
+refreshes. Data responses still count under the API that sent the request.
+An absent or zero login rate under one family does not mean its calls were
+unauthenticated. To include shared entries without depending on which family
+created them, use the combined ratio:
+
+```promql
+sum(rate(btp_api_calls_total{api=~"cis-saas-provisioning|xsuaa",type="login"}[5m]))
+/
+(sum(rate(btp_api_calls_total{api=~"cis-saas-provisioning|xsuaa",type="request"}[5m])) > 0)
+```
 
 ## BTP API response latency
 
