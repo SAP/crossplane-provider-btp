@@ -40,10 +40,15 @@ and do not have these series.
 | `crossplane_managed_resource_deletion_seconds` | Histogram | Time since the Kubernetes deletion timestamp when the reconciler completes managed deletion. |
 
 One recorder per managed GVK reads the manager cache every minute, independently
-of the reconcile poll interval. Gauges first appear after a successful poll;
-an empty list produces zeroes. With leader election enabled they are recorded
-by the active leader. Without leader election, replicas can report the same
-objects: use `max by (gvk)` rather than summing the replica gauges.
+of the reconcile poll interval, starting one minute after the recorder starts.
+Gauges first appear after a successful poll; an empty list produces zeroes. If
+polling fails for a GVK, the provider logs the error and retries at the next
+scheduled poll without stopping the manager or interrupting other GVKs. Until
+then, that GVK's gauges retain their last successful values (which may be stale)
+or remain absent if there hasn't been a successful poll. With leader election
+enabled, gauges are recorded by the active leader. Without leader election,
+replicas can report the same objects: use `max by (gvk)` rather than summing the
+replica gauges.
 
 Histograms appear after qualifying reconcile events, not on scrape. Their
 buckets and timing history are process-local and reset on restart. Use rates

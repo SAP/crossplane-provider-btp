@@ -226,13 +226,17 @@ func TestManagedResourceMetricsScrape(t *testing.T) {
 	require.NoError(t, setupControllers(mgr, terraform, native))
 	require.Len(t, mgr.StateRecorders, 23)
 
-	recordState := func() {
+	recordState := func() map[string]*dto.MetricFamily {
 		for _, recorder := range mgr.StateRecorders {
 			require.NoError(t, recorder.Record(t.Context()))
 		}
+		families := scrapeRuntimeMetrics(t)
+		for _, suffix := range []string{"exists", "ready", "synced"} {
+			require.Len(t, families["crossplane_managed_resource_"+suffix].GetMetric(), 23)
+		}
+		return families
 	}
-	recordState()
-	families := scrapeRuntimeMetrics(t)
+	families := recordState()
 	for _, gvk := range gvks {
 		requireManagedState(t, families, gvk.String(), 2, 1, 1)
 		req := reconcile.Request{NamespacedName: client.ObjectKey{Name: gvk.Kind + "-detected"}}
@@ -243,8 +247,7 @@ func TestManagedResourceMetricsScrape(t *testing.T) {
 	}
 
 	empty = true
-	recordState()
-	families = scrapeRuntimeMetrics(t)
+	families = recordState()
 	var detectionLabels []string
 	for _, gvk := range gvks {
 		requireManagedState(t, families, gvk.String(), 0, 0, 0)
@@ -261,7 +264,6 @@ func requireManagedState(t *testing.T, families map[string]*dto.MetricFamily, gv
 		family := families["crossplane_managed_resource_"+suffix]
 		require.NotNil(t, family)
 		require.Equal(t, dto.MetricType_GAUGE, family.GetType())
-		require.Len(t, family.GetMetric(), 23)
 		found := false
 		for _, metric := range family.GetMetric() {
 			if metricLabels(metric)["gvk"] != gvk {

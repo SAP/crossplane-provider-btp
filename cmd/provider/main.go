@@ -206,16 +206,25 @@ func managedResourceMetricOptions(reg prometheus.Registerer) (*controller.Metric
 }
 
 func setupControllers(mgr manager.Manager, terraform internalopts.UpjetOptions, native internalopts.CrossplaneOptions) error {
+	terraformManager, err := withResilientStatePolling(mgr, terraform.Options.Options)
+	if err != nil {
+		return fmt.Errorf("setup Terraform controllers: %w", err)
+	}
+	nativeManager, err := withResilientStatePolling(mgr, native.Options)
+	if err != nil {
+		return fmt.Errorf("setup native controllers: %w", err)
+	}
+
 	deferrals, err := reconciledeferral.NewRecorder(metrics.Registry)
 	if err != nil {
 		return err
 	}
 	terraform.ReconcileRateLimitDeferrals = deferrals
 	native.ReconcileRateLimitDeferrals = deferrals
-	if err := template.Setup(mgr, terraform); err != nil {
+	if err := template.Setup(terraformManager, terraform); err != nil {
 		return fmt.Errorf("setup Terraform controllers: %w", err)
 	}
-	if err := template.CustomSetup(mgr, native); err != nil {
+	if err := template.CustomSetup(nativeManager, native); err != nil {
 		return fmt.Errorf("setup native controllers: %w", err)
 	}
 	return nil

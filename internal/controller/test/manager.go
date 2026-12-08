@@ -2,10 +2,10 @@
 package test
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource/fake"
-	"github.com/crossplane/crossplane-runtime/v2/pkg/statemetrics"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/config"
@@ -13,19 +13,25 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 )
 
+// StateRecorder is the portion of a state polling runnable used in tests.
+type StateRecorder interface {
+	manager.Runnable
+	Record(context.Context) error
+}
+
 // Manager captures registered controllers for direct reconciliation without
 // starting watches, servers, or background workers.
 type Manager struct {
 	fake.Manager
 	Controllers    []controller.Controller
-	StateRecorders []*statemetrics.MRStateRecorder
+	StateRecorders []StateRecorder
 }
 
 func (m *Manager) Add(r manager.Runnable) error {
 	switch r := r.(type) {
 	case controller.Controller:
 		m.Controllers = append(m.Controllers, r)
-	case *statemetrics.MRStateRecorder:
+	case StateRecorder:
 		m.StateRecorders = append(m.StateRecorders, r)
 	default:
 		return fmt.Errorf("expected a controller or managed resource state recorder, got %T", r)
