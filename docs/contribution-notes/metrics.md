@@ -180,6 +180,9 @@ inside the base transport may not be visible.
 | `api` | `type="login"` | `type="request"` |
 |---|---|---|
 | `btp-cli` | CLI login routes, including versioned routes. | Other CLI responses from the Terraform provider's injected client. |
+| `cis-accounts` | OAuth token exchanges shared by Accounts, Entitlements, and Provisioning. | CIS Accounts API responses. |
+| `cis-entitlements` | Counted under `cis-accounts`. | CIS Entitlements API responses. |
+| `cis-provisioning` | Counted under `cis-accounts`. | CIS Provisioning API responses. |
 | `service-manager` | OAuth token exchange at the configured token path or `/oauth/token`. | Service Manager API responses. |
 | `destination` | OAuth token exchange at the configured token path or `/oauth/token`. | Destination and certificate API responses. |
 | `cf` | UAA token exchanges, including reauthentication. | CF API responses, including discovery and requests replayed after a 401. |
@@ -221,6 +224,10 @@ The query omits families with no request traffic in the window or no login
 series to match. The ratio measures exchanges, not authentication success or
 cache hit rate. If multiple families share authentication, interpret the login
 rate for the group rather than assuming each consumer must have its own logins.
+For Accounts, Entitlements, and Provisioning, divide the `cis-accounts` login
+rate by the combined request rate of all three. The per-API query above uses
+only Accounts requests in that denominator, and Entitlements and Provisioning
+do not have their own login series.
 
 ## BTP API response latency
 
