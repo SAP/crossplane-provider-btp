@@ -1,10 +1,14 @@
 package environments
 
 import (
+	"crypto/tls"
+	"net/http"
 	"strings"
 	"sync"
 
 	"github.com/cloudfoundry/go-cfclient/v3/config"
+
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
 )
 
 // cfConfigCache caches authenticated go-cfclient configs per credential bundle.
@@ -35,7 +39,10 @@ func cachedCFConfig(url, username, password, origin string) (*config.Config, err
 		return c, nil
 	}
 
-	opts := []config.Option{config.UserPassword(username, password)}
+	opts := []config.Option{
+		config.UserPassword(username, password),
+		config.HttpClient(newCFHTTPClient()),
+	}
 	if origin != "" {
 		opts = append(opts, config.Origin(origin))
 	}
@@ -47,4 +54,20 @@ func cachedCFConfig(url, username, password, origin string) (*config.Config, err
 	}
 	cfConfigCache[key] = cfg
 	return cfg, nil
+}
+
+func newCFHTTPClient() *http.Client {
+	// Match the pinned SDK's configureHTTPClient defaults. It sets timeout
+	// and redirect policy even for a supplied client, but can only configure
+	// TLS on a bare *http.Transport, not on our metrics wrapper.
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	if base.TLSClientConfig == nil {
+		base.TLSClientConfig = &tls.Config{}
+	}
+	base.TLSClientConfig.InsecureSkipVerify = false
+
+	return &http.Client{Transport: apirequest.WrapCalls(base, apirequest.CF, func(req *http.Request) bool {
+		// The SDK appends this route to the discovered UAA URL, which may have a path prefix.
+		return req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/oauth/token")
+	}, nil)}
 }

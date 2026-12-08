@@ -180,6 +180,9 @@ inside the base transport may not be visible.
 | `api` | `type="login"` | `type="request"` |
 |---|---|---|
 | `btp-cli` | CLI login routes, including versioned routes. | Other CLI responses from the Terraform provider's injected client. |
+| `service-manager` | OAuth token exchange at the configured token path or `/oauth/token`. | Service Manager API responses. |
+| `destination` | OAuth token exchange at the configured token path or `/oauth/token`. | Destination and certificate API responses. |
+| `cf` | UAA token exchanges, including reauthentication. | CF API responses, including discovery and requests replayed after a 401. |
 
 The `status` label is a three-digit HTTP code (100–599). For the CLI proxy a
 valid `X-Cpcli-Backend-Status` takes precedence: an outer 200 with backend 403
@@ -192,6 +195,10 @@ Series appear on the first matching response and counters reset when the
 provider restarts. URLs, paths, credentials, IDs and error messages are not labels.
 Cached Terraform Configure reuse is not a login. Use the
 [Configure cache metrics](#terraform-configure-cache) for reuse itself.
+Reusing an OAuth token emits no login sample. A failed token exchange that
+prevents an API call emits only the login response. If CF reauthenticates after
+an API 401 and replays the call, the 401, UAA response, and replay response
+count separately.
 
 ### Non-2xx response rate
 

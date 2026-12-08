@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/oauth2/clientcredentials"
 
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
 	destclient "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-destination-service-api-go/pkg"
 )
 
@@ -115,7 +116,7 @@ func NewDestinationClient(cred DestinationCredential) (DestinationClientI, error
 		ClientID:     cred.ClientID,
 		ClientSecret: cred.ClientSecret,
 		TokenURL:     cred.TokenURL,
-	}).Client(context.Background())
+	}).Client(apirequest.WithOAuthCalls(context.Background(), apirequest.Destination, cred.TokenURL))
 
 	cfg := destclient.NewConfiguration()
 	cfg.HTTPClient = oauthHTTP
