@@ -13,10 +13,10 @@ import (
 	"time"
 
 	tfprovider "github.com/SAP/terraform-provider-btp/btp/provider"
-	xpv1 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
+	xpv1 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	ujcontroller "github.com/crossplane/upjet/v2/pkg/controller"
 	"github.com/crossplane/upjet/v2/pkg/metrics"
 	"github.com/crossplane/upjet/v2/pkg/terraform"
@@ -161,7 +161,7 @@ func TestRetiredBindingCleanup_BackendErrors(t *testing.T) {
 				var err error
 				var remaining []*v1alpha1.RetiredSBResource
 				if mode == "expired" {
-					remaining, err = e.keyRotator.DeleteExpiredKeys(context.Background(), cr)
+					remaining, err = e.keyRotator.DeleteDueKeys(context.Background(), cr)
 				} else {
 					err = e.keyRotator.DeleteRetiredKeys(context.Background(), cr)
 					remaining = cr.Status.RetiredKeys
@@ -199,11 +199,11 @@ func TestDeleteBinding_ConcurrentRemovalConverges(t *testing.T) {
 	transport := &bindingDeletionTransport{t: t, exists: true, vanishOnDelete: true}
 	e := bindingDeletionExternal(t, transport)
 	cr := bindingDeletionCR()
-	remaining, err := e.keyRotator.DeleteExpiredKeys(context.Background(), cr)
+	remaining, err := e.keyRotator.DeleteDueKeys(context.Background(), cr)
 	if err == nil || len(remaining) != 1 || !strings.Contains(err.Error(), "NotFound") {
 		t.Fatalf("first reconcile must retain the key after a Delete error: keys=%v, err=%v", remaining, err)
 	}
-	remaining, err = e.keyRotator.DeleteExpiredKeys(context.Background(), cr)
+	remaining, err = e.keyRotator.DeleteDueKeys(context.Background(), cr)
 	if err != nil || len(remaining) != 0 {
 		t.Fatalf("next reconcile must confirm absence and remove the key: keys=%v, err=%v", remaining, err)
 	}
@@ -238,7 +238,7 @@ func TestRetiredBindingCleanup_DeletionVerification(t *testing.T) {
 				var err error
 				var remaining []*v1alpha1.RetiredSBResource
 				if mode == "expired" {
-					remaining, err = e.keyRotator.DeleteExpiredKeys(context.Background(), cr)
+					remaining, err = e.keyRotator.DeleteDueKeys(context.Background(), cr)
 				} else {
 					err = e.keyRotator.DeleteRetiredKeys(context.Background(), cr)
 					remaining = cr.Status.RetiredKeys

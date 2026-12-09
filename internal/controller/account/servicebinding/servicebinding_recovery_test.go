@@ -49,15 +49,31 @@ func (l *sbLookuperFake) LookupInstanceAndBinding(ctx context.Context, planID, i
 	return "", "", time.Time{}, false, nil
 }
 
-type sbRecorderFake struct{ events []string }
+type sbRecorderFake struct {
+	events   []string
+	types    []event.Type
+	messages []string
+}
 
 func (r *sbRecorderFake) Event(_ runtimeobj.Object, e event.Event) {
 	r.events = append(r.events, string(e.Reason))
+	r.types = append(r.types, e.Type)
+	r.messages = append(r.messages, e.Message)
 }
 func (r *sbRecorderFake) WithAnnotations(_ ...string) event.Recorder { return r }
 func (r *sbRecorderFake) has(reason string) bool {
 	for _, e := range r.events {
 		if e == reason {
+			return true
+		}
+	}
+	return false
+}
+
+// hasWarning reports whether a Warning event with reason was recorded.
+func (r *sbRecorderFake) hasWarning(reason string) bool {
+	for i, e := range r.events {
+		if e == reason && r.types[i] == event.TypeWarning {
 			return true
 		}
 	}
