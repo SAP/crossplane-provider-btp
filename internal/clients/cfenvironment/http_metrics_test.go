@@ -31,6 +31,10 @@ func TestCFHTTPMetrics(t *testing.T) {
 			discovery.Add(1)
 			_, _ = fmt.Fprintf(w, `{"links":{"login":{"href":%[1]q},"uaa":{"href":%[1]q}}}`, "http://"+r.Host+"/uaa")
 		case "POST /uaa/oauth/token":
+			http.Redirect(w, r, "/uaa/intermediate", http.StatusTemporaryRedirect)
+		case "POST /uaa/intermediate":
+			http.Redirect(w, r, "/uaa/grant", http.StatusTemporaryRedirect)
+		case "POST /uaa/grant":
 			n := logins.Add(1)
 			if n == 1 {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -51,6 +55,13 @@ func TestCFHTTPMetrics(t *testing.T) {
 				t.Error("unexpected CF access token")
 				w.WriteHeader(http.StatusForbidden)
 			}
+		case "POST /v3/example":
+			http.Redirect(w, r, "/oauth/token", http.StatusTemporaryRedirect)
+		case "POST /oauth/token":
+			if r.Header.Get("Authorization") != "Bearer at3" {
+				t.Error("missing API access token after redirect")
+			}
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -66,6 +77,7 @@ func TestCFHTTPMetrics(t *testing.T) {
 	apirequesttest.AssertCalls(t, reg, map[apirequesttest.Call]int64{
 		{API: "cf", Type: "request", Status: "302"}: 1,
 		{API: "cf", Type: "request", Status: "200"}: 1,
+		{API: "cf", Type: "login", Status: "307"}:   2,
 		{API: "cf", Type: "login", Status: "401"}:   1,
 	})
 
@@ -97,6 +109,12 @@ func TestCFHTTPMetrics(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "org", org.Name)
 	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/v3/example", nil)
+	require.NoError(t, err)
+	resp, err := cfg.HTTPAuthClient().Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	require.EqualValues(t, 3, logins.Load(), "401 must cause exactly one reauthentication")
 	require.EqualValues(t, 1, denied.Load())
 	require.EqualValues(t, 2, success.Load(), "one replay followed by one warm request")
@@ -104,9 +122,25 @@ func TestCFHTTPMetrics(t *testing.T) {
 		{API: "cf", Type: "request", Status: "302"}: redirects.Load(),
 		{API: "cf", Type: "request", Status: "200"}: discovery.Load() + success.Load(),
 		{API: "cf", Type: "request", Status: "401"}: denied.Load(),
+		{API: "cf", Type: "request", Status: "307"}: 1,
+		{API: "cf", Type: "request", Status: "204"}: 1,
+		{API: "cf", Type: "login", Status: "307"}:   2 * logins.Load(),
 		{API: "cf", Type: "login", Status: "401"}:   1,
 		{API: "cf", Type: "login", Status: "200"}:   logins.Load() - 1,
 	})
+}
+
+func TestCFLoginClassificationIncompleteChain(t *testing.T) {
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.test/uaa/oauth/token", nil)
+	require.NoError(t, err)
+	require.True(t, isCFLogin(req))
+	require.False(t, isCFLogin(nil))
+	req.Response = &http.Response{}
+	require.False(t, isCFLogin(req), "missing previous request")
+	req.Response.Request = &http.Request{}
+	require.False(t, isCFLogin(req), "missing previous URL")
+	req.Response.Request = req
+	require.False(t, isCFLogin(req), "cyclic redirect chain")
 }
 
 func TestCFHTTPMetricsTLSVerification(t *testing.T) {

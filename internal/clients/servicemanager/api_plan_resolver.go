@@ -112,7 +112,7 @@ func NewServiceManagerClient(ctx context.Context, creds *BindingCredentials) (*S
 	apiClientConfig := servicemanager.NewConfiguration()
 	apiClientConfig.Host = smURL.Host
 	apiClientConfig.Scheme = smURL.Scheme
-	apiClientConfig.HTTPClient = config.Client(apirequest.WithOAuthCalls(ctx, apirequest.ServiceManager, config.TokenURL))
+	apiClientConfig.HTTPClient = apirequest.NewClientCredentialsClient(ctx, &config, apirequest.ServiceManager)
 
 	apiClient := servicemanager.NewAPIClient(apiClientConfig)
 

@@ -66,8 +66,22 @@ func newCFHTTPClient() *http.Client {
 	}
 	base.TLSClientConfig.InsecureSkipVerify = false
 
-	return &http.Client{Transport: apirequest.WrapCalls(base, apirequest.CF, func(req *http.Request) bool {
-		// The SDK appends this route to the discovered UAA URL, which may have a path prefix.
-		return req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/oauth/token")
-	}, nil)}
+	return &http.Client{Transport: apirequest.WrapCalls(base, apirequest.CF, isCFLogin, nil)}
+}
+
+func isCFLogin(req *http.Request) bool {
+	// Go links a redirected request to the previous response, whose Request
+	// points back to the prior hop. CF allows at most ten requests in a chain.
+	// Default to request if the chain is incomplete, cyclic or too long.
+	for range 10 {
+		if req == nil || req.URL == nil {
+			return false
+		}
+		if req.Response == nil {
+			// The SDK appends this route to the discovered UAA URL, which may have a path prefix.
+			return req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/oauth/token")
+		}
+		req = req.Response.Request
+	}
+	return false
 }

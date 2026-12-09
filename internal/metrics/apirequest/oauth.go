@@ -3,30 +3,25 @@ package apirequest
 import (
 	"context"
 	"net/http"
-	"net/url"
 
 	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
 )
 
-// WithOAuthCalls supplies a privately instrumented HTTP client to an independent
-// OAuth client. clientcredentials.Config.Client uses its transport both for token
-// exchanges and as the base below the authenticated API transport.
-func WithOAuthCalls(ctx context.Context, api API, tokenURL string) context.Context {
+// NewClientCredentialsClient instruments token and API exchanges separately so
+// redirects retain the type of the exchange regardless of their target path.
+func NewClientCredentialsClient(ctx context.Context, cfg *clientcredentials.Config, api API) *http.Client {
 	base, ok := ctx.Value(oauth2.HTTPClient).(*http.Client)
-	if !ok {
+	if !ok || base == nil {
 		base = http.DefaultClient
 	}
 
-	var tokenPath string
-	if u, err := url.Parse(tokenURL); err == nil {
-		tokenPath = u.Path
-		if tokenPath == "" {
-			tokenPath = "/"
-		}
-	}
-	client := *base
-	client.Transport = WrapCalls(base.Transport, api, func(req *http.Request) bool {
-		return req.Method == http.MethodPost && (req.URL.Path == "/oauth/token" || req.URL.Path == tokenPath)
-	}, nil)
-	return context.WithValue(ctx, oauth2.HTTPClient, &client)
+	tokenClient := *base
+	tokenClient.Transport = WrapCalls(base.Transport, api, func(*http.Request) bool { return true }, nil)
+	tokenCtx := context.WithValue(ctx, oauth2.HTTPClient, &tokenClient)
+
+	apiClient := *base
+	apiClient.Transport = WrapCalls(base.Transport, api, nil, nil)
+	apiCtx := context.WithValue(ctx, oauth2.HTTPClient, &apiClient)
+	return oauth2.NewClient(apiCtx, cfg.TokenSource(tokenCtx))
 }

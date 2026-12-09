@@ -179,8 +179,10 @@ sum by (operation) (increase(provider_btp_api_request_attempts_total{service="en
 
 The counter `btp_api_calls_total{api,type,status}` counts each HTTP response
 received by an instrumented client once. Retries and redirects that make another
-HTTP exchange can each contribute another response. Socket-level retries
-inside the base transport may not be visible.
+HTTP exchange can each contribute another response. For OAuth calls, a redirect
+keeps the original call type (`login` or `request`), and each hop counts with
+its own response status. Socket-level retries inside the base transport may
+not be visible.
 
 | `api` | `type="login"` | `type="request"` |
 |---|---|---|
@@ -189,9 +191,9 @@ inside the base transport may not be visible.
 | `cis-entitlements` | Counted under `cis-accounts`. | CIS Entitlements API responses. |
 | `cis-provisioning` | Counted under `cis-accounts`. | CIS Provisioning API responses. |
 | `cis-saas-provisioning` | Token exchanges for credential-cache entries created by SaaS Provisioning. | SaaS Provisioning API responses. |
-| `service-manager` | OAuth token exchange at the configured token path or `/oauth/token`. | Service Manager API responses. |
+| `service-manager` | OAuth token exchanges from the client credentials token source. | Service Manager API responses. |
 | `xsuaa` | Token exchanges for credential-cache entries created by XSUAA. | XSUAA role collection and user/group assignment API responses. |
-| `destination` | OAuth token exchange at the configured token path or `/oauth/token`. | Destination and certificate API responses. |
+| `destination` | OAuth token exchanges from the client credentials token source. | Destination and certificate API responses. |
 | `cf` | UAA token exchanges, including reauthentication. | CF API responses, including discovery and requests replayed after a 401. |
 
 The `status` label is a three-digit HTTP code (100–599). For the CLI proxy a

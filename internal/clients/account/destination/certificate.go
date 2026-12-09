@@ -31,11 +31,11 @@ type certificateClient struct {
 
 // NewCertificateClient creates a client authenticating via OAuth2 client credentials.
 func NewCertificateClient(cred DestinationCredential) (CertificateClientI, error) {
-	oauthHTTP := (&clientcredentials.Config{
+	oauthHTTP := apirequest.NewClientCredentialsClient(context.Background(), &clientcredentials.Config{
 		ClientID:     cred.ClientID,
 		ClientSecret: cred.ClientSecret,
 		TokenURL:     cred.TokenURL,
-	}).Client(apirequest.WithOAuthCalls(context.Background(), apirequest.Destination, cred.TokenURL))
+	}, apirequest.Destination)
 
 	cfg := destclient.NewConfiguration()
 	cfg.HTTPClient = oauthHTTP

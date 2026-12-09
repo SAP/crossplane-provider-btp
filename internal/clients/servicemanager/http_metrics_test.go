@@ -41,6 +41,8 @@ func TestServiceManagerHTTPMetrics(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.Method + " " + r.URL.Path {
 				case "POST /auth/oauth/token":
+					http.Redirect(w, r, "/grant", http.StatusTemporaryRedirect)
+				case "POST /grant":
 					login.Add(1)
 					if tokenFails {
 						w.WriteHeader(http.StatusUnauthorized)
@@ -57,6 +59,11 @@ func TestServiceManagerHTTPMetrics(t *testing.T) {
 						w.WriteHeader(http.StatusForbidden)
 						_, _ = io.WriteString(w, `{"error":"denied"}`)
 						return
+					}
+					http.Redirect(w, r, "/oauth/token", http.StatusTemporaryRedirect)
+				case "GET /oauth/token":
+					if r.Header.Get("Authorization") != "Bearer at" {
+						t.Error("missing access token after redirect")
 					}
 					ok.Add(1)
 					_, _ = io.WriteString(w, `{"items":[]}`)
@@ -83,9 +90,10 @@ func TestServiceManagerHTTPMetrics(t *testing.T) {
 			if tokenFails {
 				_, _, err := client.GetServiceOfferings(ctx).Execute()
 				require.ErrorContains(t, err, "invalid_client")
-				require.Positive(t, login.Load()) // OAuth may probe a second auth style.
+				require.EqualValues(t, 2, login.Load(), "OAuth probes one alternate auth style")
 				require.Zero(t, ok.Load()+denied.Load())
 				apirequesttest.AssertCalls(t, reg, map[apirequesttest.Call]int64{
+					{API: "service-manager", Type: "login", Status: "307"}: login.Load(),
 					{API: "service-manager", Type: "login", Status: "401"}: login.Load(),
 				})
 				return
@@ -103,7 +111,9 @@ func TestServiceManagerHTTPMetrics(t *testing.T) {
 			require.EqualValues(t, 1, denied.Load())
 			require.IsType(t, markingTransport{}, srv.Client().Transport, "caller-owned transport was mutated")
 			apirequesttest.AssertCalls(t, reg, map[apirequesttest.Call]int64{
+				{API: "service-manager", Type: "login", Status: "307"}:   login.Load(),
 				{API: "service-manager", Type: "login", Status: "200"}:   login.Load(),
+				{API: "service-manager", Type: "request", Status: "307"}: ok.Load(),
 				{API: "service-manager", Type: "request", Status: "200"}: ok.Load(),
 				{API: "service-manager", Type: "request", Status: "403"}: denied.Load(),
 			})
