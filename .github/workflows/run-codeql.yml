@@ -18,4 +18,4 @@ permissions:
 
 jobs:
   run-codeql:
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-codeql.lib.yaml@29ddbec3a9647a0101129e9f82343da13300fac4 # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-codeql.lib.yaml@314d514a7dd48be55345367338361c5f3ce96673 # main
