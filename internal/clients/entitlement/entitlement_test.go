@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/sap/crossplane-provider-btp/btp"
 	"github.com/sap/crossplane-provider-btp/internal"
+	accountsclient "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-accounts-service-api-go/pkg"
 	entclient "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-entitlements-service-api-go/pkg"
 	"golang.org/x/sync/singleflight"
 
@@ -1316,12 +1318,23 @@ func TestCreateWritesWhenAutoAssignOnly(t *testing.T) {
 // server.
 func newTestEntitlementsClient(t *testing.T, handler http.Handler) (*EntitlementsClient, func()) {
 	t.Helper()
-	server := httptest.NewServer(handler)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/accounts/v1/subaccounts/") {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(accountsclient.SubaccountResponseObject{ParentGUID: "global", GlobalAccountGUID: "global"})
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	accountCfg := accountsclient.NewConfiguration()
+	accountCfg.HTTPClient = server.Client()
+	accountCfg.Servers = []accountsclient.ServerConfiguration{{URL: server.URL}}
 	cfg := entclient.NewConfiguration()
 	cfg.HTTPClient = server.Client()
 	cfg.Servers = []entclient.ServerConfiguration{{URL: server.URL}}
 	api := entclient.NewAPIClient(cfg)
 	client := NewEntitlementsClient(btp.Client{
+		AccountsServiceClient:     accountsclient.NewAPIClient(accountCfg),
 		EntitlementsServiceClient: api.ManageAssignedEntitlementsAPI,
 	})
 	return client, server.Close
