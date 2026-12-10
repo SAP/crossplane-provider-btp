@@ -13,6 +13,7 @@ import (
 
 	"github.com/sap/crossplane-provider-btp/apis/account/v1alpha1"
 	"github.com/sap/crossplane-provider-btp/btp"
+	"github.com/sap/crossplane-provider-btp/internal"
 	"github.com/sap/crossplane-provider-btp/internal/httpcount"
 	entclient "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-entitlements-service-api-go/pkg"
 )
@@ -76,7 +77,8 @@ func assignmentsHandler(fires *int, mu *sync.Mutex) http.HandlerFunc {
 					Name: &serviceName,
 					ServicePlans: []entclient.AssignedServicePlanResponseObject{
 						{
-							Name: &planName,
+							Name:           &planName,
+							AssignmentInfo: []entclient.AssignedServicePlanSubaccountDTO{{EntityId: internal.Ptr(r.URL.Query().Get("subaccountGUID"))}},
 						},
 					},
 				},
