@@ -8,7 +8,7 @@ metrics. No additional provider configuration is required to expose them.
 |---|---|---|
 | [`provider_btp_external_operation_duration_seconds`](#external-operation-duration) | Histogram | Duration and count of Crossplane external operation calls. |
 | [`provider_btp_api_request_attempts_total`](#entitlements-api-request-attempts) | Counter | Entitlements HTTP request attempts by result, including HTTP 429. |
-| [`provider_btp_api_request_duration_seconds`](#entitlements-api-response-latency) | Histogram | Time to receive headers for matching Entitlements HTTP responses. |
+| [`provider_btp_api_request_duration_seconds`](#btp-api-response-latency) | Histogram | Time to receive headers for matching Entitlements and SaaS Provisioning HTTP responses. |
 | [`provider_btp_entitlement_assignment_cache_lookups_total`](#entitlement-assignment-cache-lookups) | Counter | Assignment cache lookups by hit or miss. |
 | [`provider_btp_entitlement_assignment_fetch_coalesced_total`](#entitlement-assignment-fetch-coalescing) | Counter | Callers that joined an in-flight assignment fetch, by read mode. |
 | [`provider_btp_async_operation_completion_duration_seconds`](#subaccount-creation-completion) | Histogram | Time from BTP accepting a Subaccount create to the provider observing its terminal state. |
@@ -135,60 +135,97 @@ sum(increase(provider_btp_api_request_attempts_total{service="entitlements"}[5m]
 sum by (operation) (increase(provider_btp_api_request_attempts_total{service="entitlements",result="429"}[5m]))
 ```
 
-## Entitlements API response latency
+## BTP API response latency
 
 The histogram `provider_btp_api_request_duration_seconds` measures seconds from
 just before the underlying HTTP transport's `RoundTrip` call until it returns
-response headers. It doesn't include debugger logging, reading or decoding the
-response body, or work outside that HTTP attempt, such as reconciliation or
-Crossplane external operations. A response counts once, including HTTP 429,
-5xx, or a response returned alongside an error. Failures without a response
-(such as a timeout before receiving headers) increase the attempt counter but
-not the histogram's `_count`. A later body-read or decoding failure doesn't
-remove the observation.
-
-| Label | Values |
-|---|---|
-| `service` | `entitlements` |
-| `operation` | `get_directory_assignments` for `GET /entitlements/v1/assignments`; `set_service_plans` for `PUT /entitlements/v1/subaccountServicePlans` |
+response headers. Each matching call with a response contributes one
+observation, including HTTP 429, 5xx, or a response returned with an error.
+Failures without a response don't contribute. A later body-read or decoding
+failure doesn't remove the observation.
 
 Matching uses the exact method and escaped path, including any configured
-endpoint prefix, and ignores query parameters. OAuth token requests, other API
-clients, cache hits, and calls rejected before dispatch do not contribute. When
-callers share one in-flight request, that request contributes at most one
-observation. A caller retry or redirect follow-up contributes separately only
-if it matches and returns a response; retries inside the underlying transport
-aren't observed individually.
+endpoint prefix, and ignores query parameters. The histogram excludes OAuth
+token acquisition, response body reads and decoding, debug logging, and work
+outside the HTTP call, such as reconciliation or asynchronous completion.
+Unmatched operations, cache hits, and calls rejected before dispatch don't
+contribute. When callers share an in-flight request, that request contributes
+at most once. Retries and redirect follow-ups count separately only if they
+reach the wrapper, match a route, and return a response; retries inside the
+underlying transport aren't observed individually.
 
-The classic histogram has only the labels above, plus Prometheus's `le` label
-on `_bucket` series. The upper bounds in seconds are `0.005`, `0.01`, `0.025`,
-`0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10`, and `+Inf`. Responses
-slower than 10 seconds still contribute to `_sum` and `_count`, but bucket-based
-percentiles can't resolve how far beyond 10 seconds they took. No configuration
-or resource migration is needed. Older provider versions don't expose this
-histogram, and new instances don't backfill observations.
+The histogram labels are `service` and `operation`, plus `le` on bucket
+series. It doesn't label by status, application, plan, account, URL, or path.
+Bucket upper bounds in seconds are `0.005`, `0.01`, `0.025`, `0.05`,
+`0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10`, and `+Inf`. Responses slower
+than 10 seconds still contribute to `_sum` and `_count`, but bucket-based
+percentiles can't resolve how far beyond 10 seconds they took.
 
-### Response latency by operation
+No configuration or resource migration is needed. Older versions that expose
+only the Entitlements series don't expose the SaaS Provisioning series.
+Observations aren't backfilled.
 
-These queries aggregate across provider instances over five minutes. Percentiles
-are estimates in seconds from bucket rates; retain `le` for `histogram_quantile`.
+The queries below aggregate across provider instances over five minutes.
+Percentiles are bucket-based estimates in seconds; retain `le` for
+`histogram_quantile`. The `_count` queries estimate responses observed in the
+window, not total attempts or successful operations.
 
-#### p50 (median) response latency
+### Entitlements API response latency
+
+For `service="entitlements"`:
+
+| Method and path | `operation` |
+|---|---|
+| `GET /entitlements/v1/assignments` | `get_directory_assignments` |
+| `PUT /entitlements/v1/subaccountServicePlans` | `set_service_plans` |
+
+Failures without a response still count toward
+[Entitlements API request attempts](#entitlements-api-request-attempts).
+
+**p50 (median) by operation**
 
 ```promql
 histogram_quantile(0.50, sum by (le, operation) (rate(provider_btp_api_request_duration_seconds_bucket{service="entitlements"}[5m])))
 ```
 
-#### p95 response latency
+**p95 by operation**
 
 ```promql
 histogram_quantile(0.95, sum by (le, operation) (rate(provider_btp_api_request_duration_seconds_bucket{service="entitlements"}[5m])))
 ```
 
-#### Number of measured responses in the last five minutes
+**Measured responses by operation**
 
 ```promql
 sum by (operation) (increase(provider_btp_api_request_duration_seconds_count{service="entitlements"}[5m]))
+```
+
+### SaaS Provisioning API response latency
+
+For `service="saas_provisioning"`, only these native Subscription routes are
+measured; subscription updates are excluded:
+
+| Method and path | `operation` |
+|---|---|
+| `GET /saas-manager/v1/applications/{appName}` | `get_entitled_application` |
+| `POST /saas-manager/v1/applications/{appName}/subscription` | `create_subscription` |
+| `DELETE /saas-manager/v1/applications/{appName}/subscription` | `delete_subscription` |
+
+A `202 Accepted` only acknowledges the request; it doesn't mean the
+subscription is ready or deletion is complete. There is no separate SaaS
+Provisioning status or attempt counter here; see
+[#1116](https://github.com/SAP/crossplane-provider-btp/issues/1116).
+
+**p95 by operation**
+
+```promql
+histogram_quantile(0.95, sum by (le, operation) (rate(provider_btp_api_request_duration_seconds_bucket{service="saas_provisioning"}[5m])))
+```
+
+**Measured responses by operation**
+
+```promql
+sum by (operation) (increase(provider_btp_api_request_duration_seconds_count{service="saas_provisioning"}[5m]))
 ```
 
 ## Entitlement assignment cache lookups

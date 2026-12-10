@@ -15,6 +15,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
 )
 
 const (
@@ -51,8 +53,8 @@ func readMetricSamples(t *testing.T, body, prefix string) map[string]float64 {
 func TestDurationMetrics_Observations(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		counter, reg := attemptTestCollector(t)
-		histogram := newHistogram()
-		require.NoError(t, reg.Register(histogram))
+		recorder := apirequest.NewDurationRecorder()
+		require.NoError(t, recorder.Register(reg))
 		handler := promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
 		snapshot := func() map[string]float64 {
 			return readMetricSamples(t, scrapeMetrics(t, handler), durationName)
@@ -69,7 +71,7 @@ func TestDurationMetrics_Observations(t *testing.T) {
 			time.Sleep(elapsed)
 			return resp, baseErr
 		})
-		rt := wrap(wrapDuration(base, "", histogram), "", counter)
+		rt := wrap(recorder.Wrap(base, "entitlements", newOperationRoutes("").operation), "", counter)
 		body := &unreadBody{t: t}
 		dispatch := func(method, path string, code int, delay time.Duration, err error) {
 			t.Helper()
@@ -141,9 +143,9 @@ func TestDurationMetrics_Observations(t *testing.T) {
 
 	t.Run("in flight", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			histogram := newHistogram()
+			recorder := apirequest.NewDurationRecorder()
 			reg := prometheus.NewRegistry()
-			require.NoError(t, reg.Register(histogram))
+			require.NoError(t, recorder.Register(reg))
 			release := make(chan struct{}, 1)
 			defer close(release)
 			resp := &http.Response{StatusCode: http.StatusOK, Body: &unreadBody{t: t}}
@@ -155,8 +157,9 @@ func TestDurationMetrics_Observations(t *testing.T) {
 			})
 			var got *http.Response
 			var err error
+			rt := recorder.Wrap(base, "entitlements", newOperationRoutes("").operation)
 			go func() {
-				got, err = wrapDuration(base, "", histogram).RoundTrip(httptest.NewRequest(http.MethodGet, getPath, nil))
+				got, err = rt.RoundTrip(httptest.NewRequest(http.MethodGet, getPath, nil))
 			}()
 			synctest.Wait()
 			require.Equal(t, 1, calls)
@@ -171,11 +174,6 @@ func TestDurationMetrics_Observations(t *testing.T) {
 			require.Equal(t, float64(1), samples[durationSample(getOperation, "count")])
 			require.Equal(t, 0.125, samples[durationSample(getOperation, "sum")])
 		})
-	})
-
-	t.Run("nil base", func(t *testing.T) {
-		rt := wrapDuration(nil, "", newHistogram()).(*durationTransport)
-		require.Equal(t, http.DefaultTransport, rt.base)
 	})
 }
 
@@ -202,9 +200,9 @@ func TestDurationMetrics_Routes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				histogram := newHistogram()
+				recorder := apirequest.NewDurationRecorder()
 				reg := prometheus.NewRegistry()
-				require.NoError(t, reg.Register(histogram))
+				require.NoError(t, recorder.Register(reg))
 				req := httptest.NewRequest(tc.method, tc.target, nil)
 				url, header := *req.URL, req.Header.Clone()
 				resp := &http.Response{StatusCode: http.StatusOK, Body: &unreadBody{t: t}}
@@ -218,7 +216,7 @@ func TestDurationMetrics_Routes(t *testing.T) {
 					time.Sleep(responseDelay)
 					return resp, nil
 				})
-				got, err := wrapDuration(base, tc.prefix, histogram).RoundTrip(req)
+				got, err := recorder.Wrap(base, "entitlements", newOperationRoutes(tc.prefix).operation).RoundTrip(req)
 				require.NoError(t, err)
 				require.Same(t, resp, got)
 				require.Equal(t, 1, calls)
@@ -238,9 +236,9 @@ func TestDurationMetrics_Endpoint(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg := prometheus.NewRegistry()
 		require.NoError(t, Register(reg))
-		require.NoError(t, RegisterDuration(reg))
+		require.NoError(t, apirequest.RegisterDuration(reg))
 		var duplicate prometheus.AlreadyRegisteredError
-		require.ErrorAs(t, RegisterDuration(reg), &duplicate)
+		require.ErrorAs(t, apirequest.RegisterDuration(reg), &duplicate)
 
 		mux := http.NewServeMux()
 		mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
