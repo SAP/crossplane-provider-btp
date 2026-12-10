@@ -1,4 +1,4 @@
-# Workflow to run the long E2E test every night to detect api changes.
+# Long E2E test. Runs nightly on a cron for main to detect regressions
 
 name: Long E2E Test
 
@@ -16,8 +16,9 @@ permissions:
 
 jobs:
   e2e-test:
-    runs-on: ubuntu-latest
-    environment: pr-e2e-no-approval
+    runs-on: ubuntu-24.04
+    # main/release run unattended, any other ref needs approval (ensured by pr-e2e-no-approval only allowing main + release/v1_10_x).
+    environment: ${{ (github.ref_name == 'main' || github.ref_name == 'release/v1_10_x') && 'pr-e2e-no-approval' || 'pr-e2e-approval' }}
     env:
       # hardcoded BTP CLI version
       btp_cli_version: 2.116.3
@@ -25,7 +26,7 @@ jobs:
       - name: checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true 
+          submodules: true
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:

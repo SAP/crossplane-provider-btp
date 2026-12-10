@@ -23,7 +23,7 @@ on:
 
 jobs:
   prepare-matrix:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       test-names: ${{ steps.set-matrix.outputs.test-names }}
     steps:
@@ -58,10 +58,17 @@ jobs:
         run: |
           printf 'Test names: %s\n' "$TEST_NAMES"
 
-  custom-upgrade-test:
-    runs-on: ubuntu-latest
+  # Owns the environment so approval is requested once per run, not once per matrix leg. main/release run unattended.
+  approval-gate:
+    runs-on: ubuntu-24.04
     needs: prepare-matrix
-    environment: pr-e2e-no-approval
+    environment: ${{ (github.ref_name == 'main' || github.ref_name == 'release/v1_10_x') && 'pr-e2e-no-approval' || 'pr-e2e-approval' }}
+    steps:
+      - run: echo "approved"
+
+  custom-upgrade-test:
+    runs-on: ubuntu-24.04
+    needs: [prepare-matrix, approval-gate]
     strategy:
       fail-fast: false
       matrix:
@@ -119,9 +126,8 @@ jobs:
           UPGRADE_TEST_TO_TAG: "local"
 
   cleanup-custom-upgrade-test:
-    runs-on: ubuntu-latest
-    needs: [prepare-matrix, custom-upgrade-test]
-    environment: pr-e2e-no-approval
+    runs-on: ubuntu-24.04
+    needs: [prepare-matrix, approval-gate, custom-upgrade-test]
     if: always() && needs.prepare-matrix.result == 'success'
     steps:
       - name: checkout repo
@@ -157,7 +163,7 @@ jobs:
 
   # required for test matrix status reporting
   custom-upgrade-test-success:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       - prepare-matrix
       - custom-upgrade-test

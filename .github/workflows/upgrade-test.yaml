@@ -29,7 +29,8 @@ on:
 jobs:
   upgrade-test:
     runs-on: ubuntu-24.04
-    environment: pr-e2e-no-approval
+    # main/release run unattended, any other ref needs approval (ensured by pr-e2e-no-approval only allowing main + release/v1_10_x)
+    environment: ${{ (github.ref_name == 'main' || github.ref_name == 'release/v1_10_x') && 'pr-e2e-no-approval' || 'pr-e2e-approval' }}
     env:
       # hardcoded BTP CLI version
       btp_cli_version: 2.116.3
