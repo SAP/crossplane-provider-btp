@@ -5,12 +5,14 @@ import (
 	"time"
 
 	xpcontroller "github.com/crossplane/crossplane-runtime/v2/pkg/controller"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/ratelimiter"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	tjcontroller "github.com/crossplane/upjet/v2/pkg/controller"
 	"github.com/sap/crossplane-provider-btp/internal/controller/pollinterval"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/asynccompletion"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/externaloperation"
 	pollmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/pollinterval"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/reconciledeferral"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 	crcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
@@ -29,15 +31,16 @@ var _ RuntimeOptionsGenerator = CrossplaneOptions{}
 type CrossplaneOptions struct {
 	xpcontroller.Options
 
-	ExternalOperations   *externaloperation.Recorder
-	PollIntervals        *pollmetrics.Recorder
-	BackoffBase          time.Duration
-	BackoffMax           time.Duration
-	AsyncCompletion      *asynccompletion.Recorder
-	ReconcileTimeout     time.Duration
-	PollJitterPercentage uint
-	PollMax              time.Duration
-	PollMaxAfter         time.Duration
+	ExternalOperations          *externaloperation.Recorder
+	PollIntervals               *pollmetrics.Recorder
+	ReconcileRateLimitDeferrals *reconciledeferral.Recorder
+	BackoffBase                 time.Duration
+	BackoffMax                  time.Duration
+	AsyncCompletion             *asynccompletion.Recorder
+	ReconcileTimeout            time.Duration
+	PollJitterPercentage        uint
+	PollMax                     time.Duration
+	PollMaxAfter                time.Duration
 }
 
 // ForControllerRuntime returns default controller-runtime options. Its basically just an alias.
@@ -56,13 +59,14 @@ var _ RuntimeOptionsGenerator = UpjetOptions{}
 type UpjetOptions struct {
 	tjcontroller.Options
 
-	ExternalOperations   *externaloperation.Recorder
-	PollIntervals        *pollmetrics.Recorder
-	BackoffBase          time.Duration
-	BackoffMax           time.Duration
-	PollJitterPercentage uint
-	PollMax              time.Duration
-	PollMaxAfter         time.Duration
+	ExternalOperations          *externaloperation.Recorder
+	PollIntervals               *pollmetrics.Recorder
+	ReconcileRateLimitDeferrals *reconciledeferral.Recorder
+	BackoffBase                 time.Duration
+	BackoffMax                  time.Duration
+	PollJitterPercentage        uint
+	PollMax                     time.Duration
+	PollMaxAfter                time.Duration
 }
 
 // ForControllerRuntime returns default controller-runtime options. Its basically just an alias.
@@ -73,6 +77,16 @@ func (co UpjetOptions) ForControllerRuntime() crcontroller.Options {
 // ForControllerRuntimeWithBackoff returns controller-runtime options with an exponential backoff rate limiter.
 func (co UpjetOptions) ForControllerRuntimeWithBackoff() crcontroller.Options {
 	return withBackoff(co.MaxConcurrentReconciles, co.BackoffBase, co.BackoffMax)
+}
+
+// ManagedRateLimiter records managed reconcile deferrals from the shared limiter.
+func (co CrossplaneOptions) ManagedRateLimiter(name string) ratelimiter.RateLimiter {
+	return co.ReconcileRateLimitDeferrals.Wrap(name, co.GlobalRateLimiter)
+}
+
+// ManagedRateLimiter records managed reconcile deferrals from the shared limiter.
+func (co UpjetOptions) ManagedRateLimiter(name string) ratelimiter.RateLimiter {
+	return co.ReconcileRateLimitDeferrals.Wrap(name, co.GlobalRateLimiter)
 }
 
 // PollReconcilerOptions returns the provider-wide poll-interval floor and hook.
