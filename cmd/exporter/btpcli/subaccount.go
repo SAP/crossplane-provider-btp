@@ -67,7 +67,8 @@ type RoleCollectionAssignmentsResponse struct {
 }
 
 type RoleCollectionUser struct {
-	Email string `json:"email,omitempty"`
+	Email  string `json:"email,omitempty"`
+	Origin string `json:"origin,omitempty"`
 }
 
 type Subaccount struct {

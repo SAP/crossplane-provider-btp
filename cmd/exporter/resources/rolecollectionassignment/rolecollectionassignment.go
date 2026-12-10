@@ -1,0 +1,177 @@
+package rolecollectionassignment
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/SAP/xp-clifford/cli/configparam"
+	"github.com/SAP/xp-clifford/cli/export"
+	"github.com/SAP/xp-clifford/yaml"
+
+	"github.com/sap/crossplane-provider-btp/cmd/exporter/btpcli"
+	"github.com/sap/crossplane-provider-btp/cmd/exporter/resources"
+	"github.com/sap/crossplane-provider-btp/cmd/exporter/resources/subaccount"
+)
+
+const KindName = "role-collection-assignment"
+
+var (
+	assignmentCache resources.ResourceCache[*roleCollectionAssignment]
+	assignmentParam = configparam.StringSlice(KindName, "User name (or regex) of the role collection assignment to export.").
+			WithFlagName(KindName).
+			WithExample("--role-collection-assignment '.*'")
+)
+
+func init() {
+	resources.RegisterKind(exporter{})
+}
+
+// Reset clears the memoized assignment cache. Intended for tests.
+func Reset() {
+	assignmentCache = nil
+}
+
+type exporter struct{}
+
+var _ resources.Kind = exporter{}
+
+func (e exporter) Param() configparam.ConfigParam { return assignmentParam }
+
+func (e exporter) KindName() string { return KindName }
+
+func (e exporter) Export(ctx context.Context, client *btpcli.BtpCli, handler export.EventHandler, options resources.Options) error {
+	cache, err := Get(ctx, client, options)
+	if err != nil {
+		return fmt.Errorf("failed to get role collection assignments: %w", err)
+	}
+	slog.DebugContext(ctx, "Role collection assignments after selection", "count", cache.Len())
+	if cache.Len() == 0 {
+		handler.Warn(fmt.Errorf("no role collection assignments found"))
+	}
+	for _, assignment := range cache.All() {
+		handler.Resource(convertRoleCollectionAssignmentResource(assignment))
+	}
+	return nil
+}
+
+// Get collects the user assignments of every role collection in the selected
+// subaccount(s). It reuses the subaccount selection made in subaccount.Get and
+// lists role collections per subaccount, then reads each role collection's user
+// assignments. Group assignments are intentionally not exported yet.
+func Get(ctx context.Context, client *btpcli.BtpCli, options resources.Options) (resources.ResourceCache[*roleCollectionAssignment], error) {
+	if assignmentCache != nil {
+		return assignmentCache, nil
+	}
+
+	saCache, err := subaccount.Get(ctx, client)
+	if err != nil {
+		return nil, fmt.Errorf("failed to retrieve subaccount cache: %w", err)
+	}
+
+	cache := resources.NewResourceCache[*roleCollectionAssignment]()
+	for _, saID := range saCache.AllIDs() {
+		roleCollections, err := client.ListRoleCollectionsForSubaccounts(ctx, saID)
+		if err != nil {
+			// A single subaccount lookup failure must not abort the whole export.
+			slog.WarnContext(ctx, "Failed to list role collections for subaccount", "subaccount", saID, "error", err)
+			continue
+		}
+		for _, rc := range roleCollections {
+			users, err := client.ListRoleCollectionUserAssignments(ctx, saID, rc.Name)
+			if err != nil {
+				// A single role collection lookup failure must not abort the export.
+				slog.WarnContext(ctx, "Failed to get user assignments for role collection",
+					"subaccount", saID, "roleCollection", rc.Name, "error", err)
+				continue
+			}
+			for _, user := range users {
+				// Skip entries without an e-mail: technical users carry no
+				// user name we can assign a role collection to.
+				if user.Email == "" {
+					continue
+				}
+				cache.Set(&roleCollectionAssignment{
+					origin:              user.Origin,
+					userName:            user.Email,
+					roleCollectionName:  rc.Name,
+					subaccountGUID:      saID,
+					ResourceWithComment: yaml.NewResourceWithComment(nil),
+				})
+			}
+		}
+	}
+
+	slog.DebugContext(ctx, "Total role collection assignments returned by BTP CLI", "count", cache.Len())
+
+	if err := resources.SelectCache(ctx, cache, assignmentParam, options); err != nil {
+		return nil, err
+	}
+	assignmentCache = cache
+	return assignmentCache, nil
+}
+
+// roleCollectionAssignment wraps a single user-to-role-collection assignment.
+// The assignment has no GUID of its own. Its external name is the compound
+// 'origin/userName/roleCollectionName' (see the controller's BuildExternalName);
+// its cache ID additionally carries the subaccount GUID.
+type roleCollectionAssignment struct {
+	origin             string
+	userName           string
+	roleCollectionName string
+	// subaccountGUID disambiguates the cache ID and the generated k8s resource
+	// name across subaccounts holding identically named assignments.
+	subaccountGUID string
+
+	*yaml.ResourceWithComment
+}
+
+var _ resources.BtpResource = &roleCollectionAssignment{}
+
+// GetID returns 'subaccountGUID/origin/userName/roleCollectionName'. The
+// external name alone is only unique within a subaccount (role collections such
+// as "Subaccount Administrator" exist in every subaccount), so the subaccount
+// GUID is prepended to keep cache entries from different subaccounts apart.
+func (a *roleCollectionAssignment) GetID() string {
+	return fmt.Sprintf("%s/%s", a.subaccountGUID, a.externalName())
+}
+
+func (a *roleCollectionAssignment) externalName() string {
+	return fmt.Sprintf("%s/%s/%s", a.origin, a.userName, a.roleCollectionName)
+}
+
+// GetDisplayName returns the user name, which is what the selection widget shows
+// and what the assignment selector matches against.
+func (a *roleCollectionAssignment) GetDisplayName() string {
+	return a.userName
+}
+
+// GetExternalName returns 'origin/userName/roleCollectionName'. The format must
+// match the controller's BuildExternalName/ParseExternalName.
+func (a *roleCollectionAssignment) GetExternalName() string {
+	if a.origin == "" || a.userName == "" || a.roleCollectionName == "" {
+		return resources.UndefinedExternalName
+	}
+	return a.externalName()
+}
+
+// GenerateK8sResourceName builds a DNS-safe resource name from the role
+// collection, origin, user and subaccount. The origin is part of the name because
+// the same user name may be assigned once per identity provider; the subaccount
+// GUID keeps assignments unique across subaccounts. A missing origin is left out
+// (and warned about by the converter) rather than making the name undefined.
+func (a *roleCollectionAssignment) GenerateK8sResourceName() string {
+	if a.userName == "" || a.roleCollectionName == "" {
+		return resources.UndefinedName
+	}
+	candidate := a.roleCollectionName
+	if a.origin != "" {
+		candidate += "." + a.origin
+	}
+	candidate += "." + a.userName
+	name, err := resources.GenerateK8sResourceName(a.subaccountGUID, candidate)
+	if err != nil {
+		a.AddComment(fmt.Sprintf("cannot generate role collection assignment resource name: %s", err))
+	}
+	return name
+}

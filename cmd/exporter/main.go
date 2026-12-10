@@ -21,6 +21,7 @@ import (
 	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/globalaccounttrustconfiguration"
 	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/kymaenvironment"
 	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/rolecollection"
+	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/rolecollectionassignment"
 	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/servicebinding"
 	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/serviceinstance"
 	"github.com/sap/crossplane-provider-btp/cmd/exporter/resources/subaccount"
