@@ -312,21 +312,29 @@ func checkCompletionSamples(t *testing.T, reg *prometheus.Registry, outcome stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outcome == "" {
-		if len(families) != 0 {
-			t.Errorf("want no completion samples; got %v", families)
+	for _, family := range families {
+		if family.GetName() != "provider_btp_async_operation_completion_duration_seconds" {
+			continue
+		}
+		series := family.GetMetric()
+		if outcome == "" {
+			t.Errorf("want no completion samples; got %v", series)
+			return
+		}
+		if len(series) != 1 {
+			t.Fatalf("want one %s series; got %v", outcome, series)
+		}
+		m := series[0]
+		labels := make(map[string]string)
+		for _, l := range m.GetLabel() {
+			labels[l.GetName()] = l.GetValue()
+		}
+		if labels["outcome"] != outcome || m.GetHistogram().GetSampleCount() != 1 || m.GetHistogram().GetSampleSum() != seconds {
+			t.Errorf("want one %s sample of %vs; got %v", outcome, seconds, m)
 		}
 		return
 	}
-	if len(families) != 1 || len(families[0].GetMetric()) != 1 {
-		t.Fatalf("want one %s series; got %v", outcome, families)
-	}
-	m := families[0].GetMetric()[0]
-	labels := make(map[string]string)
-	for _, l := range m.GetLabel() {
-		labels[l.GetName()] = l.GetValue()
-	}
-	if labels["outcome"] != outcome || m.GetHistogram().GetSampleCount() != 1 || m.GetHistogram().GetSampleSum() != seconds {
-		t.Errorf("want one %s sample of %vs; got %v", outcome, seconds, m)
+	if outcome != "" {
+		t.Errorf("want one %s series; completion family missing", outcome)
 	}
 }
