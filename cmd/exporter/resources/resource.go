@@ -43,6 +43,9 @@ const (
 	WarnMissingKymaName               = "WARNING: Kyma name is missing"
 	WarnMissingKymaPlanName           = "WARNING: Kyma plan name is missing"
 	WarnParametersManual              = "WARNING: please add the forProvider.parameters field to this resource manually"
+	WarnMissingAssignmentOrigin       = "WARNING: role collection assignment origin is missing"
+	WarnMissingAssignmentUser         = "WARNING: role collection assignment user name is missing"
+	WarnMissingRoleCollectionName     = "WARNING: role collection name is missing"
 )
 
 type BtpResource interface {
