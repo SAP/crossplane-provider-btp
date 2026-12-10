@@ -3,6 +3,8 @@ package subscription
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
@@ -10,12 +12,57 @@ import (
 	"github.com/pkg/errors"
 	"github.com/sap/crossplane-provider-btp/apis/account/v1alpha1"
 	"github.com/sap/crossplane-provider-btp/internal"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest/apirequesttest"
 	saas_client "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-saas-provisioning-api-go/pkg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
+
+func TestHTTPMetrics(t *testing.T) {
+	const api = "cis-saas-provisioning"
+	const tokenPath = "/auth/custom-grant"
+	reg := apirequesttest.InstallCalls(t)
+	var tokens, data, failures atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == tokenPath:
+			tokens.Add(1)
+			_, _ = w.Write([]byte(`{"access_token":"fake-token","token_type":"Bearer","expires_in":3600}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/saas-manager/v1/applications/app":
+			data.Add(1)
+			assert.Equal(t, "Bearer fake-token", r.Header.Get("Authorization"))
+			_, _ = w.Write([]byte(`{"appName":"app","state":"SUBSCRIBED"}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/saas-manager/v1/applications/app/subscription":
+			failures.Add(1)
+			assert.Equal(t, "Bearer fake-token", r.Header.Get("Authorization"))
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	client := NewSubscriptionApiHandler(t.Context(), "test-id", "test-secret", srv.URL+tokenPath, srv.URL)
+	for range 2 {
+		got, err := client.GetSubscription(t.Context(), "app/plan")
+		require.NoError(t, err)
+		require.Equal(t, "app", got.GetAppName())
+	}
+	require.NoError(t, client.DeleteSubscription(t.Context(), "app/plan"), "429 must still be tolerated")
+	require.EqualValues(t, 1, tokens.Load())
+	require.EqualValues(t, 2, data.Load())
+	require.EqualValues(t, 1, failures.Load())
+	apirequesttest.AssertCalls(t, reg, map[apirequesttest.Call]int64{
+		{API: api, Type: "login", Status: "200"}:   tokens.Load(),
+		{API: api, Type: "request", Status: "200"}: data.Load(),
+		{API: api, Type: "request", Status: "429"}: failures.Load(),
+	})
+}
 
 func TestSubscriptionApiHandler_GetSubscription(t *testing.T) {
 	tests := []struct {

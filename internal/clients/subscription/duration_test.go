@@ -299,7 +299,7 @@ func TestSubscriptionDurationEndpoint(t *testing.T) {
 		original := &http.Client{Transport: &base, Timeout: 30 * time.Second, Jar: jar,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return redirect }}
 		ctx := context.WithValue(t.Context(), oauth2.HTTPClient, original)
-		shared := cccache.HTTPClient(ctx, &clientcredentials.Config{ClientID: "test-id", ClientSecret: "test-secret", TokenURL: tokenURL})
+		shared := cccache.HTTPClient(ctx, &clientcredentials.Config{ClientID: "test-id", ClientSecret: "test-secret", TokenURL: tokenURL}, apirequest.CISSaaSProvisioning)
 		first := NewSubscriptionApiHandler(ctx, "test-id", "test-secret", tokenURL, serviceURL)
 		second := NewSubscriptionApiHandler(ctx, "test-id", "test-secret", tokenURL, serviceURL)
 

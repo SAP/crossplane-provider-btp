@@ -73,15 +73,16 @@ func NewSubscriptionApiHandler(ctx context.Context, clientId string, clientSecre
 	//Set a http client that logs the request and response when running in debug
 	btp.AddDebugPrintHTTPClientToContext(ctx)
 
-	c.HTTPClient = cccache.HTTPClient(ctx, config)
+	shared := cccache.HTTPClient(ctx, config, apirequest.CISSaaSProvisioning)
 	// Keep the configured URL untouched. The SDK appends its routes directly
 	// to it, so the matcher preserves the escaped prefix and any trailing slash.
-	if endpoint, err := url.Parse(serviceUrl); err == nil {
-		operation := subscriptionDurationOperation(endpoint.EscapedPath())
-		c.HTTPClient = btp.WrapOAuthAPITransport(c.HTTPClient, func(base http.RoundTripper) http.RoundTripper {
-			return apirequest.WrapDuration(base, saasProvisioningService, operation)
-		})
-	}
+	endpoint, err := url.Parse(serviceUrl)
+	c.HTTPClient = btp.WrapOAuthAPITransport(shared, func(base http.RoundTripper) http.RoundTripper {
+		if err == nil {
+			base = apirequest.WrapDuration(base, saasProvisioningService, subscriptionDurationOperation(endpoint.EscapedPath()))
+		}
+		return apirequest.WrapCalls(base, apirequest.CISSaaSProvisioning, nil, nil)
+	})
 	c.Servers = []saas_client.ServerConfiguration{{URL: serviceUrl}}
 
 	return &SubscriptionApiHandler{client: saas_client.NewAPIClient(c)}

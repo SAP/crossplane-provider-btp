@@ -16,6 +16,7 @@ import (
 	"golang.org/x/oauth2/clientcredentials"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
 	entitlementmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/entitlements"
 	accountsserviceclient "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-accounts-service-api-go/pkg"
 	entitlementsserviceclient "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-entitlements-service-api-go/pkg"
@@ -225,7 +226,12 @@ func createClient(credential *Credentials, config *clientcredentials.Config) Cli
 // HTTP transport and the oauth2 transport with a reused token source.
 func sharedOAuthClient(config *clientcredentials.Config) *http.Client {
 	baseHTTPClient := newBaseHTTPClientFn()
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, baseHTTPClient)
+	// Attribute token exchanges to Accounts once for the whole CIS group.
+	// Keep the API base unwrapped here; each SDK labels its own requests.
+	tokenHTTPClient := *baseHTTPClient
+	tokenHTTPClient.Transport = apirequest.WrapCalls(baseHTTPClient.Transport, apirequest.CISAccounts,
+		func(*http.Request) bool { return true }, nil)
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &tokenHTTPClient)
 	// config.TokenSource already wraps in oauth2.ReuseTokenSource internally.
 	return &http.Client{
 		Transport: &oauth2.Transport{
@@ -250,7 +256,9 @@ func createProvisioningServiceClient(
 
 	c := provisioningclient.NewConfiguration()
 
-	c.HTTPClient = sharedHTTPClient
+	c.HTTPClient = WrapOAuthAPITransport(sharedHTTPClient, func(base http.RoundTripper) http.RoundTripper {
+		return apirequest.WrapCalls(base, apirequest.CISProvisioning, nil, nil)
+	})
 	c.Servers = []provisioningclient.ServerConfiguration{{URL: provisioningServiceUrl.String()}}
 
 	client := provisioningclient.NewAPIClient(c)
@@ -283,7 +291,9 @@ func createEntitlementsServiceClient(
 	// Measure response latency before the debugger reads the body, but keep
 	// the attempt counter outside the debugger and below OAuth.
 	c.HTTPClient = wrapOAuthAPITransport(sharedHTTPClient,
-		func(base http.RoundTripper) http.RoundTripper { return entitlementmetrics.WrapDuration(base, prefix) },
+		func(base http.RoundTripper) http.RoundTripper {
+			return apirequest.WrapCalls(entitlementmetrics.WrapDuration(base, prefix), apirequest.CISEntitlements, nil, nil)
+		},
 		func(base http.RoundTripper) http.RoundTripper { return entitlementmetrics.Wrap(base, prefix) },
 	)
 	c.Servers = []entitlementsserviceclient.ServerConfiguration{{URL: entitlementsServiceUrl.String()}}
@@ -303,7 +313,9 @@ func createAccountsServiceClient(
 
 	c := accountsserviceclient.NewConfiguration()
 
-	c.HTTPClient = sharedHTTPClient
+	c.HTTPClient = WrapOAuthAPITransport(sharedHTTPClient, func(base http.RoundTripper) http.RoundTripper {
+		return apirequest.WrapCalls(base, apirequest.CISAccounts, nil, nil)
+	})
 	c.Servers = []accountsserviceclient.ServerConfiguration{{URL: accountServiceUrl.String()}}
 
 	client := accountsserviceclient.NewAPIClient(c)

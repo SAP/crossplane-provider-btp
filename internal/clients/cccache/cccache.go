@@ -20,6 +20,8 @@ import (
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
+
+	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
 )
 
 var (
@@ -30,9 +32,9 @@ var (
 // HTTPClient returns a cached *http.Client for the given client_credentials config,
 // keyed by the credential bundle. The underlying oauth2 token source is reused
 // across calls, so the client identity logs in once per token lifetime instead of
-// once per reconcile. config.Client builds lazily (no login until first request),
-// so caching it is cheap and safe.
-func HTTPClient(ctx context.Context, cfg *clientcredentials.Config) *http.Client {
+// once per reconcile. The first caller's family owns login metrics for the entry
+// without affecting its key. Callers instrument data on private transport copies.
+func HTTPClient(ctx context.Context, cfg *clientcredentials.Config, api apirequest.API) *http.Client {
 	b, _ := json.Marshal(cfg)
 	key := string(b)
 
@@ -46,10 +48,18 @@ func HTTPClient(ctx context.Context, cfg *clientcredentials.Config) *http.Client
 	// also drops the deadline, so add a client with timeout for token fetches unless
 	// a client was already provided in the context
 	base := context.WithoutCancel(ctx)
-	if _, ok := base.Value(oauth2.HTTPClient).(*http.Client); !ok {
-		base = context.WithValue(base, oauth2.HTTPClient, &http.Client{Timeout: 30 * time.Second})
+	client, ok := base.Value(oauth2.HTTPClient).(*http.Client)
+	if !ok {
+		client = &http.Client{Timeout: 30 * time.Second}
+		base = context.WithValue(base, oauth2.HTTPClient, client)
 	}
-	c := cfg.Client(base)
+
+	// Give the token source its own transport; using that context for NewClient
+	// would also classify the data exchanges as logins.
+	tokenClient := *client
+	tokenClient.Transport = apirequest.WrapCalls(client.Transport, api, func(*http.Request) bool { return true }, nil)
+	tokenCtx := context.WithValue(base, oauth2.HTTPClient, &tokenClient)
+	c := oauth2.NewClient(base, cfg.TokenSource(tokenCtx))
 	cache[key] = c
 	return c
 }

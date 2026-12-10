@@ -2,12 +2,14 @@
 
 The BTP provider exposes these provider-specific Prometheus metrics on its
 existing `/metrics` endpoint alongside the standard runtime and reconcile
-metrics. No additional provider configuration is required to expose them.
+metrics, including [managed resource metrics](#managed-resource-state-and-lifecycle).
+No additional provider configuration is required to expose them.
 
 | Metric | Type | What it measures |
 |---|---|---|
 | [`provider_btp_external_operation_duration_seconds`](#external-operation-duration) | Histogram | Duration and count of Crossplane external operation calls. |
 | [`provider_btp_api_request_attempts_total`](#entitlements-api-request-attempts) | Counter | Entitlements HTTP request attempts by result, including HTTP 429. |
+| [`btp_api_calls_total`](#btp-api-calls-and-logins) | Counter | BTP API HTTP responses by API family, call type and effective status. |
 | [`provider_btp_api_request_duration_seconds`](#btp-api-response-latency) | Histogram | Time to receive headers for matching Entitlements and SaaS Provisioning HTTP responses. |
 | [`provider_btp_entitlement_assignment_cache_lookups_total`](#entitlement-assignment-cache-lookups) | Counter | Assignment cache lookups by hit or miss. |
 | [`provider_btp_entitlement_assignment_fetch_coalesced_total`](#entitlement-assignment-fetch-coalescing) | Counter | Callers that joined an in-flight assignment fetch, by read mode. |
@@ -19,6 +21,40 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_reference_resolution_duration_seconds`](#reference-resolution-duration) | Histogram | Duration and count of native ServiceManager and CloudManagement reference resolver calls. |
 | [`provider_btp_terraform_configure_calls_total`](#terraform-configure-cache) | Counter | Completed Terraform Configure wrapper calls by execution or reuse path. |
 | [`provider_btp_terraform_configure_cache_evictions_total`](#terraform-configure-cache) | Counter | Terraform Configure cache entries removed after a session HTTP 401, by reason. |
+
+## Managed resource state and lifecycle
+
+Crossplane runtime metrics cover managed resources reconciled by both native
+and Upjet controllers. The `gvk` label is the resource's Kubernetes group,
+version and kind. ProviderConfig and ResourceUsage are not managed resources
+and do not have these series.
+
+| Metric | Type | What it measures |
+|---|---|---|
+| `crossplane_managed_resource_exists` | Gauge | Kubernetes managed resource objects, not objects that exist in BTP. |
+| `crossplane_managed_resource_ready` | Gauge | Managed resource objects with `Ready=True`. |
+| `crossplane_managed_resource_synced` | Gauge | Managed resource objects with `Synced=True`, counted independently of Ready. |
+| `crossplane_managed_resource_first_time_to_reconcile_seconds` | Histogram | Time since object creation when the reconciler sees its Synced condition as Unknown. |
+| `crossplane_managed_resource_first_time_to_readiness_seconds` | Histogram | Time since object creation when the runtime first records Ready=True on an up-to-date reconcile. |
+| `crossplane_managed_resource_drift_seconds` | Histogram | Time since the prior successful observation or drift correction recorded by this process, sampled after a successful external Update. Failed updates and drift with no prior in-process observation are not sampled. |
+| `crossplane_managed_resource_deletion_seconds` | Histogram | Time since the Kubernetes deletion timestamp when the reconciler completes managed deletion. |
+
+One recorder per managed GVK reads the manager cache every minute, independently
+of the reconcile poll interval, starting one minute after the recorder starts.
+Gauges first appear after a successful poll; an empty list produces zeroes. If
+polling fails for a GVK, the provider logs the error and retries at the next
+scheduled poll without stopping the manager or interrupting other GVKs. Until
+then, that GVK's gauges retain their last successful values (which may be stale)
+or remain absent if there hasn't been a successful poll. With leader election
+enabled, gauges are recorded by the active leader. Without leader election,
+replicas can report the same objects: use `max by (gvk)` rather than summing the
+replica gauges.
+
+Histograms appear after qualifying reconcile events, not on scrape. Their
+buckets and timing history are process-local and reset on restart. Use rates
+of buckets, counts or sums before aggregating across instances. The pinned
+runtime keys its readiness and drift tracking by object name, so objects with
+the same name across GVKs can affect one another's timing attribution.
 
 ## External operation duration
 
@@ -137,6 +173,83 @@ sum(increase(provider_btp_api_request_attempts_total{service="entitlements"}[5m]
 
 ```promql
 sum by (operation) (increase(provider_btp_api_request_attempts_total{service="entitlements",result="429"}[5m]))
+```
+
+## BTP API calls and logins
+
+The counter `btp_api_calls_total{api,type,status}` counts each HTTP response
+received by an instrumented client once. Retries and redirects that make another
+HTTP exchange can each contribute another response. For OAuth calls, a redirect
+keeps the original call type (`login` or `request`), and each hop counts with
+its own response status. Socket-level retries inside the base transport may
+not be visible.
+
+| `api` | `type="login"` | `type="request"` |
+|---|---|---|
+| `btp-cli` | CLI login routes, including versioned routes. | Other CLI responses from the Terraform provider's injected client. |
+| `cis-accounts` | OAuth token exchanges shared by Accounts, Entitlements, and Provisioning. | CIS Accounts API responses. |
+| `cis-entitlements` | Counted under `cis-accounts`. | CIS Entitlements API responses. |
+| `cis-provisioning` | Counted under `cis-accounts`. | CIS Provisioning API responses. |
+| `cis-saas-provisioning` | Token exchanges for credential-cache entries created by SaaS Provisioning. | SaaS Provisioning API responses. |
+| `service-manager` | OAuth token exchanges from the client credentials token source. | Service Manager API responses. |
+| `xsuaa` | Token exchanges for credential-cache entries created by XSUAA. | XSUAA role collection and user/group assignment API responses. |
+| `destination` | OAuth token exchanges from the client credentials token source. | Destination and certificate API responses. |
+| `cf` | UAA token exchanges, including reauthentication. | CF API responses, including discovery and requests replayed after a 401. |
+
+The `status` label is a three-digit HTTP code (100–599). For the CLI proxy a
+valid `X-Cpcli-Backend-Status` takes precedence: an outer 200 with backend 403
+counts as 403. Missing or invalid headers fall back to the outer HTTP status.
+If there is no response or no valid status, no sample is recorded. An HTTP
+response can count even if the body later fails to parse; application errors
+inside other HTTP 2xx responses are not visible as status failures.
+
+Series appear on the first matching response and counters reset when the
+provider restarts. URLs, paths, credentials, IDs and error messages are not labels.
+Cached Terraform Configure reuse is not a login. Use the
+[Configure cache metrics](#terraform-configure-cache) for reuse itself.
+Reusing an OAuth token emits no login sample. A failed token exchange that
+prevents an API call emits only the login response. If CF reauthenticates after
+an API 401 and replays the call, the 401, UAA response, and replay response
+count separately.
+
+### Non-2xx response rate
+
+```promql
+sum by (api, type) (rate(btp_api_calls_total{status!~"2[0-9][0-9]"}[5m]))
+```
+
+This includes redirects. It is not a count of all errors, because it excludes
+failures without an HTTP status.
+
+### Logins per request
+
+```promql
+sum by (api) (rate(btp_api_calls_total{type="login"}[5m]))
+/
+(sum by (api) (rate(btp_api_calls_total{type="request"}[5m])) > 0)
+```
+
+The query omits families with no request traffic in the window or no login
+series to match. The ratio measures exchanges, not authentication success or
+cache hit rate. If multiple families share authentication, interpret the login
+rate for the group rather than assuming each consumer must have its own logins.
+For Accounts, Entitlements, and Provisioning, divide the `cis-accounts` login
+rate by the combined request rate of all three. The per-API query above uses
+only Accounts requests in that denominator, and Entitlements and Provisioning
+do not have their own login series.
+
+SaaS Provisioning and XSUAA can reuse the same token when their OAuth
+configurations match. The family that creates a cache entry owns its login
+samples for the lifetime of that entry, including failed exchanges and
+refreshes. Data responses still count under the API that sent the request.
+An absent or zero login rate under one family does not mean its calls were
+unauthenticated. To include shared entries without depending on which family
+created them, use the combined ratio:
+
+```promql
+sum(rate(btp_api_calls_total{api=~"cis-saas-provisioning|xsuaa",type="login"}[5m]))
+/
+(sum(rate(btp_api_calls_total{api=~"cis-saas-provisioning|xsuaa",type="request"}[5m])) > 0)
 ```
 
 ## BTP API response latency
