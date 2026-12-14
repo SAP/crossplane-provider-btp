@@ -11,35 +11,35 @@ import Checklist from '@site/src/components/Checklist.jsx';
 
 # Import BTP Subaccount
 
-In this guide, we take an assume an 
+In this guide, we assume an 
 > already existing BTP Subaccount with 
 >- numerous _entitlements_
 >- a _service instance_
->- a worklaod runtime _(Kyma or CloudFroundry)_.
+>- a workload runtime _(Kyma or Cloud Foundry)_.
 
-We **want to orchestrate them using the Crossplane BTP Provider** and control plane methodlogy.
+We **want to orchestrate them using the Crossplane BTP Provider** and control plane methodology.
 
-We will achieve this by following these 3 steps
+We will achieve this by following these 3 steps:
 
 #### 1. Generate Yaml with Export CLI
-We will use the CLI Exporter: BTP to **scan & generate the yaml definition** of cloud ressources that alredy exist in our already-running BTP Subaccount.
+We will use the CLI Exporter: BTP to **scan & generate the yaml definition** of cloud resources that already exist in our BTP Subaccount.
 
 #### 2. Review and Observe
-We will review the ressources and apply to BTP Crossplane Provider in observe mode. 
-The provider will compare with the actual API in **read-only way and verify correctness of yaml.**
+We will review the resources and apply them to BTP Crossplane Provider in *Observe* mode. 
+The provider will compare the applied observe-only resources with the actual API in a **read-only way and verify correctness of yaml.**
 
 #### 3. Orchestrate from code
-We can now make our yaml files the source of truth to **actively orchestrate** our cloud landscapes using the Crossplane BTP provider.
+We make our yaml files the source of truth to **actively orchestrate** our cloud landscapes using the Crossplane BTP provider.
 
 
 ## Before you start
 
 - Install [BTP CLI](https://tools.hana.ondemand.com/#cloud)
-- ControlPlane running [BTP Crossplane Provider](../setup/install-provider-btp.mdx) and [authenticate](../setup/configure-provider-btp.mdx) subaccount
+- Have a control plane running the [BTP Crossplane Provider](../setup/install-provider-btp.mdx) and [authenticate](../setup/configure-provider-btp.mdx) it against your subaccount
 
-:::warning ensure Access
+:::warning Ensure access
 
-Make sure BTP provider's ProviderConfig uses a ServiceAccount that has admin access in the subaccount of interesst.
+Make sure BTP provider's ProviderConfig uses a ServiceAccount that has admin access in the subaccount of interest.
 
 :::
 
@@ -129,18 +129,18 @@ Omit `--subaccount` from the export command. The exporter prompts you to choose 
 
 #### Choose resources
 
-Browser all available or only individual resources.
+Browse all available or only individual resources.
 
 <Tabs groupId="btp-export-resources">
 <TabItem value="all" label="All resources" default>
 
 Use `--all` to export all supported resource kinds and their resources. 
 
-_This only works if one single subaccount is targetted._
+_This only works if one single subaccount is targeted._
 
 ```bash {3}
 ./btp-exporter export \
-  --subaccount '.*dev.*' \
+  --subaccount '<subaccount-guid>' \
   --all \
   --resolve-references \
   --output ../landscape.yaml
@@ -153,7 +153,7 @@ Use `--kind` to choose the resource kinds to export. This example exports `Subac
 
 ```bash {3-5}
 ./btp-exporter export \
-  --subaccount '.*dev.*' \
+  --subaccount '<subaccount-guid>' \
   --kind subaccount \
   --kind entitlement \
   --kind serviceinstance \
@@ -166,7 +166,7 @@ Use `--kind` to choose the resource kinds to export. This example exports `Subac
 
 :::tip Automatically resolve references
 
-We encourage `--resolve-references` to be used as this uses Crossplane ressoure references, such as `subaccountRef`, instead of technical GUIDs to link the ressources meanignfully.
+We recomnend using `--resolve-references` (short: `-r`). It uses Crossplane resource references, such as `subaccountRef`, instead of technical GUIDs to link the resources meaningfully.
 
 :::
 
@@ -334,7 +334,7 @@ spec:
 
 :::tip Why auto-generated
 
-`CloudManagement` appears in the generated yaml output even though you did not select it. It is inevitable for API orchestration and is therefore generated for you as well.
+`CloudManagement` appears in the generated yaml output even though you did not select it. It is required for API orchestration and is therefore generated for you as well.
 
 :::
 
@@ -367,14 +367,14 @@ This example uses `service-operator-access`; use the plan and binding name of yo
 
 :::tip Why auto-generated
 
-`ServiceManager` appears in the generated yaml output even though you did not select it. It is inevitable for API orchestration and is therefore generated for you as well.
+`ServiceManager` appears in the generated yaml output even though you did not select it. It is required for API orchestration and is therefore generated for you as well.
 
 :::
 
 </TabItem>
 </Tabs>
 
-### Review YAMLs
+### Review Yamls
 
 Open the output yaml and check before applying.
 
@@ -456,8 +456,8 @@ After the control plane reconciles, verify the resource conditions and BTP state
 
 ## Related topics
 
-- **Manage with GitOps**. This guide applies yamls directly to control plane to keep this guide focused. We strongly recommend GitOps approach instead using Kustomize overlays to supply environment-specific external names.
-- Learn more about resource specific [External-name](/docs/crossplane-provider-btp/docs/end-user-guides/import-landscape/overview) and where to look them up.
+- **Manage with GitOps**. This guide applies yaml files directly to control plane to keep this guide focused. We strongly recommend a GitOps approach instead, using Kustomize overlays to supply environment-specific external names.
+- Learn more about resource specific [external names](/docs/crossplane-provider-btp/docs/end-user-guides/import-landscape/overview) and where to look them up.
 
 ## Troubleshooting
 
