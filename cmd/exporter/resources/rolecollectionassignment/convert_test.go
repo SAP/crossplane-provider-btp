@@ -24,7 +24,7 @@ func TestConvertRoleCollectionAssignmentResource(t *testing.T) {
 		wantComments       []string
 	}{
 		{
-			name:               "complete assignment carries empty api credential reference and todo",
+			name:               "complete assignment omits api credential reference and carries todo",
 			origin:             "sap.default",
 			userName:           "jane.doe@example.com",
 			roleCollectionName: "Subaccount Administrator",
@@ -44,14 +44,29 @@ func TestConvertRoleCollectionAssignmentResource(t *testing.T) {
 			wantComments:       []string{"TODO: provide xsuaa credentials"},
 		},
 		{
-			name:               "missing origin yields undefined external name and warning",
+			name:               "missing origin yields undefined names and warnings",
 			userName:           "jane.doe@example.com",
 			roleCollectionName: "Subaccount Administrator",
 			subaccountGUID:     "sa-one",
 			externalName:       resources.UndefinedExternalName,
-			resourceName:       "subaccount-administrator.jane.doe-at-example.com.sa-one",
+			resourceName:       resources.UndefinedName,
 			wantComments: []string{
 				resources.WarnMissingAssignmentOrigin,
+				resources.WarnUndefinedResourceName,
+				resources.WarnUndefinedExternalName,
+				"TODO: provide xsuaa credentials",
+			},
+		},
+		{
+			name:               "slash in role collection name yields undefined external name and warning",
+			origin:             "sap.default",
+			userName:           "jane.doe@example.com",
+			roleCollectionName: "Team/Admin",
+			subaccountGUID:     "sa-one",
+			externalName:       resources.UndefinedExternalName,
+			resourceName:       "team-admin.sap.default.jane.doe-at-example.com.sa-one",
+			wantComments: []string{
+				resources.WarnInvalidAssignmentSegment,
 				resources.WarnUndefinedExternalName,
 				"TODO: provide xsuaa credentials",
 			},
@@ -80,7 +95,7 @@ func TestConvertRoleCollectionAssignmentResource(t *testing.T) {
 				ResourceWithComment: yaml.NewResourceWithComment(nil),
 			}
 
-			result := convertRoleCollectionAssignmentResource(a)
+			result := convertRoleCollectionAssignmentResource(a, a.GenerateK8sResourceName())
 			cr := result.Resource().(*v1alpha1.RoleCollectionAssignment)
 
 			require.Equal(t, v1alpha1.RoleCollectionAssignmentKind, cr.Kind)
@@ -92,7 +107,9 @@ func TestConvertRoleCollectionAssignmentResource(t *testing.T) {
 			require.Equal(t, tt.roleCollectionName, cr.Spec.ForProvider.RoleCollectionName)
 			require.Empty(t, cr.Spec.ForProvider.GroupName)
 			require.Equal(t, xpv1.ManagementPolicies{xpv1.ManagementActionObserve}, cr.Spec.ManagementPolicies)
-			require.Equal(t, &xpv1.Reference{Name: ""}, cr.Spec.SubaccountApiCredentialRef)
+			require.Nil(t, cr.Spec.SubaccountApiCredentialRef)
+			require.Nil(t, cr.Spec.SubaccountApiCredentialSelector)
+			require.Empty(t, cr.Spec.SubaccountApiCredentialSecret)
 
 			comment, hasComment := result.Comment()
 			require.True(t, hasComment)

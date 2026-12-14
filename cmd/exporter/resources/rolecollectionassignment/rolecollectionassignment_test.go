@@ -3,6 +3,7 @@ package rolecollectionassignment
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -96,6 +97,12 @@ func TestRoleCollectionAssignmentBtpResource(t *testing.T) {
 		{name: "missing origin", userName: "jane@example.com", roleCollectionName: "Role A"},
 		{name: "missing user", origin: "sap.default", roleCollectionName: "Role A"},
 		{name: "missing role collection", origin: "sap.default", userName: "jane@example.com"},
+		{name: "slash in origin", origin: "sap/default", userName: "jane@example.com", roleCollectionName: "Role A"},
+		{name: "slash in user name", origin: "sap.default", userName: "DOMAIN/jane", roleCollectionName: "Role A"},
+		{name: "slash in role collection", origin: "sap.default", userName: "jane@example.com", roleCollectionName: "Team/Admin"},
+		{name: "leading whitespace", origin: "sap.default", userName: " jane@example.com", roleCollectionName: "Role A"},
+		{name: "trailing whitespace", origin: "sap.default", userName: "jane@example.com", roleCollectionName: "Role A "},
+		{name: "too long", origin: "sap.default", userName: strings.Repeat("j", 500), roleCollectionName: "Role A"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a := &roleCollectionAssignment{origin: tt.origin, userName: tt.userName, roleCollectionName: tt.roleCollectionName}

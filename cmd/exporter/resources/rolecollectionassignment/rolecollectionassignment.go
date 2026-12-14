@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/SAP/xp-clifford/cli/configparam"
 	"github.com/SAP/xp-clifford/cli/export"
@@ -15,6 +16,13 @@ import (
 )
 
 const KindName = "role-collection-assignment"
+
+// externalNameSeparator and externalNameMaxLen must match the controller's
+// internal/controller/security/rolecollectionassignment/external_name.go.
+const (
+	externalNameSeparator = "/"
+	externalNameMaxLen    = 512
+)
 
 var (
 	assignmentCache resources.ResourceCache[*roleCollectionAssignment]
@@ -49,8 +57,18 @@ func (e exporter) Export(ctx context.Context, client *btpcli.BtpCli, handler exp
 	if cache.Len() == 0 {
 		handler.Warn(fmt.Errorf("no role collection assignments found"))
 	}
-	for _, assignment := range cache.All() {
-		handler.Resource(convertRoleCollectionAssignmentResource(assignment))
+	names := make(map[string]string, cache.Len())
+	for id, assignment := range cache.All() {
+		names[id] = assignment.GenerateK8sResourceName()
+	}
+	resolved, renamed := resources.DisambiguateK8sResourceNames(names)
+
+	for id, assignment := range cache.All() {
+		result := convertRoleCollectionAssignmentResource(assignment, resolved[id])
+		if renamed[id] {
+			result.AddComment(fmt.Sprintf(resources.WarnK8sResourceNameCollision, names[id]))
+		}
+		handler.Resource(result)
 	}
 	return nil
 }
@@ -138,7 +156,7 @@ func (a *roleCollectionAssignment) GetID() string {
 }
 
 func (a *roleCollectionAssignment) externalName() string {
-	return fmt.Sprintf("%s/%s/%s", a.origin, a.userName, a.roleCollectionName)
+	return strings.Join([]string{a.origin, a.userName, a.roleCollectionName}, externalNameSeparator)
 }
 
 // GetDisplayName returns the user name, which is what the selection widget shows
@@ -148,28 +166,42 @@ func (a *roleCollectionAssignment) GetDisplayName() string {
 }
 
 // GetExternalName returns 'origin/userName/roleCollectionName'. The format must
-// match the controller's BuildExternalName/ParseExternalName.
+// match the controller's BuildExternalName/ParseExternalName, so a value the
+// controller would reject is reported as undefined (see hasInvalidSegment).
 func (a *roleCollectionAssignment) GetExternalName() string {
-	if a.origin == "" || a.userName == "" || a.roleCollectionName == "" {
+	if a.hasMissingSegment() || a.hasInvalidSegment() {
 		return resources.UndefinedExternalName
 	}
 	return a.externalName()
 }
 
+func (a *roleCollectionAssignment) hasMissingSegment() bool {
+	return a.origin == "" || a.userName == "" || a.roleCollectionName == ""
+}
+
+// hasInvalidSegment mirrors the rules of the controller's ParseExternalName: the
+// external name must split into exactly three segments on '/', no segment may
+// have leading/trailing whitespace, and the whole value is length-limited.
+func (a *roleCollectionAssignment) hasInvalidSegment() bool {
+	for _, s := range []string{a.origin, a.userName, a.roleCollectionName} {
+		if strings.Contains(s, externalNameSeparator) || s != strings.TrimSpace(s) {
+			return true
+		}
+	}
+	return len(a.externalName()) > externalNameMaxLen
+}
+
 // GenerateK8sResourceName builds a DNS-safe resource name from the role
 // collection, origin, user and subaccount. The origin is part of the name because
 // the same user name may be assigned once per identity provider; the subaccount
-// GUID keeps assignments unique across subaccounts. A missing origin is left out
-// (and warned about by the converter) rather than making the name undefined.
+// GUID keeps assignments unique across subaccounts. The name is undefined
+// whenever a segment of the external name is missing, so both names are derived
+// from the same inputs.
 func (a *roleCollectionAssignment) GenerateK8sResourceName() string {
-	if a.userName == "" || a.roleCollectionName == "" {
+	if a.hasMissingSegment() {
 		return resources.UndefinedName
 	}
-	candidate := a.roleCollectionName
-	if a.origin != "" {
-		candidate += "." + a.origin
-	}
-	candidate += "." + a.userName
+	candidate := a.roleCollectionName + "." + a.origin + "." + a.userName
 	name, err := resources.GenerateK8sResourceName(a.subaccountGUID, candidate)
 	if err != nil {
 		a.AddComment(fmt.Sprintf("cannot generate role collection assignment resource name: %s", err))

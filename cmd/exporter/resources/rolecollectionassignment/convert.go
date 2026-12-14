@@ -9,8 +9,10 @@ import (
 	"github.com/sap/crossplane-provider-btp/cmd/exporter/resources"
 )
 
-func convertRoleCollectionAssignmentResource(a *roleCollectionAssignment) *yaml.ResourceWithComment {
-	resourceName := a.GenerateK8sResourceName()
+// convertRoleCollectionAssignmentResource builds the RoleCollectionAssignment
+// manifest. The resource name is passed in because it has to be unique across
+// all exported assignments, which only the caller can ensure.
+func convertRoleCollectionAssignmentResource(a *roleCollectionAssignment, resourceName string) *yaml.ResourceWithComment {
 	externalName := a.GetExternalName()
 
 	spec := v1alpha1.RoleCollectionAssignmentSpec{
@@ -28,9 +30,10 @@ func convertRoleCollectionAssignmentResource(a *roleCollectionAssignment) *yaml.
 
 	// A RoleCollectionAssignment needs xsuaa credentials for its subaccount,
 	// supplied either inline via apiCredentials or by reference via
-	// subaccountApiCredentialRef. The exporter emits neither, so the reference is
-	// left empty and the TODO below tells the user to supply one.
-	spec.SubaccountApiCredentialRef = &xpv1.Reference{Name: ""}
+	// subaccountApiCredentialRef. The exporter emits neither; an empty reference
+	// placeholder would be resolved by Crossplane and block reconciliation even
+	// when apiCredentials are set, so both are omitted and the TODO below tells
+	// the user to supply one.
 
 	cr := &v1alpha1.RoleCollectionAssignment{
 		TypeMeta: metav1.TypeMeta{
@@ -59,6 +62,9 @@ func convertRoleCollectionAssignmentResource(a *roleCollectionAssignment) *yaml.
 	}
 	if a.roleCollectionName == "" {
 		result.AddComment(resources.WarnMissingRoleCollectionName)
+	}
+	if !a.hasMissingSegment() && a.hasInvalidSegment() {
+		result.AddComment(resources.WarnInvalidAssignmentSegment)
 	}
 	if resourceName == resources.UndefinedName {
 		result.AddComment(resources.WarnUndefinedResourceName)

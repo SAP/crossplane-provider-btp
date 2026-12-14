@@ -87,7 +87,7 @@ func TestConvertRoleCollectionResource(t *testing.T) {
 				ResourceWithComment: yaml.NewResourceWithComment(nil),
 			}
 
-			result := convertRoleCollectionResource(t.Context(), rc)
+			result := convertRoleCollectionResource(t.Context(), rc, rc.GenerateK8sResourceName())
 			cr := result.Resource().(*v1alpha1.RoleCollection)
 
 			require.Equal(t, v1alpha1.RoleCollectionKind, cr.Kind)
