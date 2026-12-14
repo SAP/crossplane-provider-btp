@@ -103,7 +103,9 @@ func TestRoleCollectionAssignmentBtpResource(t *testing.T) {
 // relies on: the authorized subaccount list, the role-collections list per
 // subaccount, and the per-role-collection user assignments. Two subaccounts share
 // the identical assignment jane/sap.default/Role A, and jane is assigned to Role B
-// via a second origin, so neither may collapse into another entry.
+// via a second origin, so neither may collapse into another entry. Role B in
+// sa-one spans two pages, so its second assignment is only exported if the
+// pagination metadata is followed.
 func fakeBTPCLI(t *testing.T) string {
 	t.Helper()
 	cliPath := filepath.Join(t.TempDir(), "btp")
@@ -118,14 +120,17 @@ case "$*" in
   *"security/role-collections --subaccount sa-two"*)
     echo '[{"name":"Role A"}]'
     ;;
-  *"security/role-collection Role A --subaccount sa-one --show-user-assignments true"*)
-    echo '{"items":[{"email":"jane@example.com","origin":"sap.default"},{"email":"","origin":"sap.default"}]}'
+  *"security/role-collection Role A --subaccount sa-one --show-user-assignments true --page 1")
+    echo '{"count":2,"totalPages":1,"items":[{"email":"jane@example.com","origin":"sap.default"},{"email":"","origin":"sap.default"}]}'
     ;;
-  *"security/role-collection Role B --subaccount sa-one --show-user-assignments true"*)
-    echo '{"items":[{"email":"john@example.com","origin":"sap.default"},{"email":"jane@example.com","origin":"custom-idp"}]}'
+  *"security/role-collection Role B --subaccount sa-one --show-user-assignments true --page 1")
+    echo '{"count":2,"totalPages":2,"items":[{"email":"john@example.com","origin":"sap.default"}]}'
     ;;
-  *"security/role-collection Role A --subaccount sa-two --show-user-assignments true"*)
-    echo '{"items":[{"email":"jane@example.com","origin":"sap.default"}]}'
+  *"security/role-collection Role B --subaccount sa-one --show-user-assignments true --page 2")
+    echo '{"count":2,"totalPages":2,"items":[{"email":"jane@example.com","origin":"custom-idp"}]}'
+    ;;
+  *"security/role-collection Role A --subaccount sa-two --show-user-assignments true --page 1")
+    echo '{"count":1,"totalPages":1,"items":[{"email":"jane@example.com","origin":"sap.default"}]}'
     ;;
   *) echo "unexpected command: $*" >&2; exit 1 ;;
 esac

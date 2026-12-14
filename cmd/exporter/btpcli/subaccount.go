@@ -63,7 +63,9 @@ type SubaccountsResponse struct {
 // RoleCollectionAssignmentsResponse is the result of
 // `get security/role-collection <name> --show-user-assignments true`.
 type RoleCollectionAssignmentsResponse struct {
-	Items []RoleCollectionUser `json:"items,omitempty"`
+	Count      int                  `json:"count,omitempty"`
+	TotalPages int                  `json:"totalPages,omitempty"`
+	Items      []RoleCollectionUser `json:"items,omitempty"`
 }
 
 type RoleCollectionUser struct {
