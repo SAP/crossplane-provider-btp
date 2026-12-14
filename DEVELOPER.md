@@ -16,17 +16,19 @@ Ensure you have the following tools installed:
 
 ## Developing
 
-Clone the repository:
+Fork `SAP/crossplane-provider-btp` on GitHub. Clone your fork, replacing `YOUR_LOGIN` with your GitHub login, and add the SAP repository as `upstream`.
 
 ```console
-git clone https://github.com/SAP/crossplane-provider-btp.git
+git clone https://github.com/YOUR_LOGIN/crossplane-provider-btp.git
 cd crossplane-provider-btp
+git remote add upstream https://github.com/SAP/crossplane-provider-btp.git
+git fetch upstream
 ```
 
-Check out the branch you want to work on:
+Create a topic branch from the current upstream `main`. Push your changes to `origin`, which points to your fork.
 
 ```console
-git checkout -b <branch-name>
+git switch --no-track -c my-change upstream/main
 ```
 
 Init and update submodules:
