@@ -12,7 +12,7 @@ import (
 // The CLI returns at most 500 direct assignments per page, so every page up to
 // the reported totalPages is fetched and the items are concatenated.
 //
-// It returns the raw user entries (email + origin); deduplication and filtering
+// It returns the raw user entries (username, email, origin); deduplication and filtering
 // of empty entries is left to the caller. Group assignments are not requested
 // here; see --show-group-assignments for a future extension.
 func (c *BtpCli) ListRoleCollectionUserAssignments(ctx context.Context, subaccountID, roleCollectionName string) ([]RoleCollectionUser, error) {

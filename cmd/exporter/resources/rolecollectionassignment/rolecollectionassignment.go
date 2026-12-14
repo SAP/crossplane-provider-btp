@@ -86,14 +86,15 @@ func Get(ctx context.Context, client *btpcli.BtpCli, options resources.Options) 
 				continue
 			}
 			for _, user := range users {
-				// Skip entries without an e-mail: technical users carry no
-				// user name we can assign a role collection to.
-				if user.Email == "" {
+				// The controller identifies the principal by XSUAA username and
+				// origin. With a custom IdP the username may differ from the
+				// e-mail, so the e-mail must not be used here.
+				if user.Username == "" {
 					continue
 				}
 				cache.Set(&roleCollectionAssignment{
 					origin:              user.Origin,
-					userName:            user.Email,
+					userName:            user.Username,
 					roleCollectionName:  rc.Name,
 					subaccountGUID:      saID,
 					ResourceWithComment: yaml.NewResourceWithComment(nil),

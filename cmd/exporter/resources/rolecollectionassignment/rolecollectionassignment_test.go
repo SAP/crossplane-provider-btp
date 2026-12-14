@@ -33,11 +33,17 @@ func TestRoleCollectionAssignmentSelection(t *testing.T) {
 			name:      "all retains every user assignment across role collections, origins and subaccounts",
 			selectAll: true,
 			wantIDs: []string{
-				"sa-one/custom-idp/jane@example.com/Role B",
+				"sa-one/custom-idp/jdoe/Role B",
+				"sa-one/custom-idp/tech-user/Role B",
 				"sa-one/sap.default/jane@example.com/Role A",
 				"sa-one/sap.default/john@example.com/Role B",
 				"sa-two/sap.default/jane@example.com/Role A",
 			},
+		},
+		{
+			name:     "regex on user name matches the username, not the e-mail",
+			selector: []string{"^jdoe$"},
+			wantIDs:  []string{"sa-one/custom-idp/jdoe/Role B"},
 		},
 		{
 			name:     "regex on user name selects a single assignment",
@@ -48,7 +54,6 @@ func TestRoleCollectionAssignmentSelection(t *testing.T) {
 			name:     "regex on user name selects all of that user's assignments",
 			selector: []string{"^jane@example.com$"},
 			wantIDs: []string{
-				"sa-one/custom-idp/jane@example.com/Role B",
 				"sa-one/sap.default/jane@example.com/Role A",
 				"sa-two/sap.default/jane@example.com/Role A",
 			},
@@ -106,6 +111,10 @@ func TestRoleCollectionAssignmentBtpResource(t *testing.T) {
 // via a second origin, so neither may collapse into another entry. Role B in
 // sa-one spans two pages, so its second assignment is only exported if the
 // pagination metadata is followed.
+//
+// In custom-idp, jane's username "jdoe" differs from her e-mail, and "tech-user"
+// has a username but no e-mail: both must be exported by username. Entries
+// without a username (even with an e-mail) must be dropped.
 func fakeBTPCLI(t *testing.T) string {
 	t.Helper()
 	cliPath := filepath.Join(t.TempDir(), "btp")
@@ -121,16 +130,16 @@ case "$*" in
     echo '[{"name":"Role A"}]'
     ;;
   *"security/role-collection Role A --subaccount sa-one --show-user-assignments true --page 1")
-    echo '{"count":2,"totalPages":1,"items":[{"email":"jane@example.com","origin":"sap.default"},{"email":"","origin":"sap.default"}]}'
+    echo '{"count":3,"totalPages":1,"items":[{"username":"jane@example.com","email":"jane@example.com","origin":"sap.default"},{"username":"","email":"","origin":"sap.default"},{"username":"","email":"orphan@example.com","origin":"sap.default"}]}'
     ;;
   *"security/role-collection Role B --subaccount sa-one --show-user-assignments true --page 1")
-    echo '{"count":2,"totalPages":2,"items":[{"email":"john@example.com","origin":"sap.default"}]}'
+    echo '{"count":3,"totalPages":2,"items":[{"username":"john@example.com","email":"john@example.com","origin":"sap.default"},{"username":"tech-user","origin":"custom-idp"}]}'
     ;;
   *"security/role-collection Role B --subaccount sa-one --show-user-assignments true --page 2")
-    echo '{"count":2,"totalPages":2,"items":[{"email":"jane@example.com","origin":"custom-idp"}]}'
+    echo '{"count":3,"totalPages":2,"items":[{"username":"jdoe","email":"jane@example.com","origin":"custom-idp"}]}'
     ;;
   *"security/role-collection Role A --subaccount sa-two --show-user-assignments true --page 1")
-    echo '{"count":1,"totalPages":1,"items":[{"email":"jane@example.com","origin":"sap.default"}]}'
+    echo '{"count":1,"totalPages":1,"items":[{"username":"jane@example.com","email":"jane@example.com","origin":"sap.default"}]}'
     ;;
   *) echo "unexpected command: $*" >&2; exit 1 ;;
 esac
