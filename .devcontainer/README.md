@@ -11,14 +11,14 @@ Get started developing the SAP BTP Crossplane Provider in under 5 minutes.
      - `BTP_PASSWORD`: Your BTP password
      - `BTP_GLOBAL_ACCOUNT_ID`: Your global account ID
 
-2. **Launch**: Click the "Code" button → "Create codespace on main"
+2. **Launch** the codespace from your topic branch in your fork. Select the branch, open **Code → Codespaces**, and create the codespace.
 
 3. **Wait ~3 minutes** for automatic setup
 
 ## ⚙️ Development Setup Options
 
 ### Option 1: GitHub Codespaces (Fastest)
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/SAP/crossplane-provider-btp)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://github.com/codespaces/new)
 
 Get a complete development environment in your browser in ~3 minutes. Perfect for:
 - 👋 New contributors getting started
@@ -26,10 +26,10 @@ Get a complete development environment in your browser in ~3 minutes. Perfect fo
 - 🧪 Testing examples
 - 🐛 Quick bug fixes
 
-See [.devcontainer/README.md](.devcontainer/README.md) for setup instructions.
+Select your fork and topic branch in the Codespaces form. Follow the [contribution guidelines](../CONTRIBUTING.md) when opening your PR.
 
 ### Option 2: Local Development (Full Power)
-For intensive development, performance testing, or running the full E2E suite, follow our [detailed setup guide](docs/DEVELOPMENT.md).
+For intensive development, performance testing, or running the full E2E suite, follow our [local development guide](../DEVELOPER.md).
 
 ## 🧪 Two Ways to Test
 

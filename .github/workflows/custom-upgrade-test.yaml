@@ -23,7 +23,7 @@ on:
 
 jobs:
   prepare-matrix:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       test-names: ${{ steps.set-matrix.outputs.test-names }}
     steps:
@@ -59,7 +59,8 @@ jobs:
           printf 'Test names: %s\n' "$TEST_NAMES"
 
   custom-upgrade-test:
-    runs-on: ubuntu-latest
+    # Ubuntu 26.04 fails to extract provider packages: https://github.com/SAP/crossplane-provider-btp/issues/1232
+    runs-on: ubuntu-24.04
     needs: prepare-matrix
     environment: pr-e2e-no-approval
     strategy:
@@ -119,7 +120,7 @@ jobs:
           UPGRADE_TEST_TO_TAG: "local"
 
   cleanup-custom-upgrade-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     needs: [prepare-matrix, custom-upgrade-test]
     environment: pr-e2e-no-approval
     if: always() && needs.prepare-matrix.result == 'success'
@@ -157,7 +158,7 @@ jobs:
 
   # required for test matrix status reporting
   custom-upgrade-test-success:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     needs:
       - prepare-matrix
       - custom-upgrade-test

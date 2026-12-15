@@ -60,7 +60,7 @@ Contribution and feedback are encouraged and always welcome. You will find our c
 
 The provider comes with some tooling to ease a local setup for development. As initial setup you can follow these steps:
 
-1. Clone the repository
+1. Fork the repository and clone your fork as described in [Development Setup](DEVELOPER.md#developing).
 2. Run `make submodules` to initialize the "build" submodule provided by crossplane
 3. Run `make dev-debug` to create a kind cluster and install the CRDs
 
