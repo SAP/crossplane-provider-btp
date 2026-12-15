@@ -64,9 +64,10 @@ func newTerraformProvider(inner fwprovider.Provider) *terraformProvider {
 // newBTPFrameworkProvider wraps the BTP provider with the caching wrapper and logging transport.
 func newBTPFrameworkProvider() fwprovider.Provider {
 	p := newTerraformProvider(nil)
-	base := http.DefaultTransport
+	// Latency sits below the debugger, which drains bodies before returning.
+	base := apirequest.WrapCLIResponseDuration(http.DefaultTransport, isCLILogin, cliMetricStatus)
 	if btp.IsDebug() {
-		base = btp.DebugPrintHTTPClient().Transport
+		base = btp.DebugPrintHTTPClient(btp.WithHttpClient(&http.Client{Transport: base})).Transport
 	}
 	hc := &http.Client{Transport: &cliTransport{
 		base:     apirequest.WrapCalls(base, apirequest.BTPCLI, isCLILogin, cliMetricStatus),

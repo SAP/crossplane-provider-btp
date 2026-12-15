@@ -77,15 +77,14 @@ func wrapCalls(base http.RoundTripper, api API, isLogin func(*http.Request) bool
 	if !api.valid() {
 		return base
 	}
-	return &callsTransport{base: base, api: api, isLogin: isLogin, effectiveStatus: effectiveStatus, recorder: recorder}
+	return &callsTransport{forwarder: forwarder{base}, api: api, classifier: classifier{isLogin: isLogin, effectiveStatus: effectiveStatus}, recorder: recorder}
 }
 
 type callsTransport struct {
-	base            http.RoundTripper
-	api             API
-	isLogin         func(*http.Request) bool
-	effectiveStatus func(*http.Response) int
-	recorder        func() *CallsRecorder
+	forwarder
+	api API
+	classifier
+	recorder func() *CallsRecorder
 }
 
 func (t *callsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -94,35 +93,56 @@ func (t *callsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if recorder == nil || resp == nil {
 		return resp, err
 	}
-
-	status := resp.StatusCode
-	if t.effectiveStatus != nil {
-		if override := t.effectiveStatus(resp); validStatus(override) {
-			status = override
-		}
-	}
-	if validStatus(status) {
-		callType := "request"
-		if t.isLogin != nil && t.isLogin(req) {
-			callType = "login"
-		}
+	if callType, status, ok := t.classify(req, resp); ok {
 		recorder.counter.WithLabelValues(string(t.api), callType, strconv.Itoa(status)).Inc()
 	}
 	return resp, err
 }
 
+// classifier derives call type and effective status for every BTP API metric
+// that labels responses, so counts and latency agree on each exchange.
+type classifier struct {
+	isLogin         func(*http.Request) bool
+	effectiveStatus func(*http.Response) int
+}
+
+// classify returns "login" or "request" and the effective status: a valid
+// override, else the outer status. ok is false without a valid status.
+func (c classifier) classify(req *http.Request, resp *http.Response) (callType string, status int, ok bool) {
+	status = resp.StatusCode
+	if c.effectiveStatus != nil {
+		if override := c.effectiveStatus(resp); validStatus(override) {
+			status = override
+		}
+	}
+	if !validStatus(status) {
+		return "", 0, false
+	}
+	callType = "request"
+	if c.isLogin != nil && c.isLogin(req) {
+		callType = "login"
+	}
+	return callType, status, true
+}
+
 func validStatus(status int) bool { return status >= 100 && status <= 599 }
 
-func (t *callsTransport) CloseIdleConnections() {
-	if base, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+// forwarder passes connection control through to the wrapped transport, so
+// instrumentation doesn't hide it from http.Client.
+type forwarder struct {
+	base http.RoundTripper
+}
+
+func (f forwarder) CloseIdleConnections() {
+	if base, ok := f.base.(interface{ CloseIdleConnections() }); ok {
 		base.CloseIdleConnections()
 	}
 }
 
 // CancelRequest forwards cancellation for legacy transports. New transports
 // use the request context, which RoundTrip passes through unchanged.
-func (t *callsTransport) CancelRequest(req *http.Request) {
-	if base, ok := t.base.(interface{ CancelRequest(*http.Request) }); ok {
+func (f forwarder) CancelRequest(req *http.Request) {
+	if base, ok := f.base.(interface{ CancelRequest(*http.Request) }); ok {
 		base.CancelRequest(req)
 	}
 }

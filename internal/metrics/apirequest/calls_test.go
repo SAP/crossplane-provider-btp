@@ -88,6 +88,21 @@ func TestCallsTransportKeepsDefaultAndOptionalOperations(t *testing.T) {
 	require.Empty(t, families)
 }
 
+func TestCLIResponseDurationTransportForwardsConnectionControl(t *testing.T) {
+	recorder, err := NewCLIResponseDurationRecorder(prometheus.NewPedanticRegistry())
+	require.NoError(t, err)
+	base := &stubCallsTransport{}
+	client := &http.Client{Transport: recorder.Wrap(base, nil, nil)}
+	client.CloseIdleConnections()
+	require.True(t, base.idleClosed)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.test/data", nil)
+	require.NoError(t, err)
+	canceler, ok := client.Transport.(interface{ CancelRequest(*http.Request) })
+	require.True(t, ok)
+	canceler.CancelRequest(req)
+	require.Same(t, req, base.canceled)
+}
+
 type stubCallsTransport struct {
 	response   *http.Response
 	err        error

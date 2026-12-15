@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sap/crossplane-provider-btp/internal/metrics/apirequest"
@@ -51,4 +52,58 @@ func AssertCalls(t *testing.T, reg *prometheus.Registry, want map[Call]int64) {
 		expected[key] = float64(count)
 	}
 	require.Equal(t, expected, got)
+}
+
+// InstallCLIResponseDuration replaces the process CLI latency recorder for the
+// lifetime of a non-parallel test.
+func InstallCLIResponseDuration(t *testing.T) *prometheus.Registry {
+	t.Helper()
+	reg := prometheus.NewPedanticRegistry()
+	recorder, err := apirequest.NewCLIResponseDurationRecorder(reg)
+	require.NoError(t, err)
+	previous := apirequest.SwapCLIResponseDurationRecorder(recorder)
+	t.Cleanup(func() { apirequest.SwapCLIResponseDurationRecorder(previous) })
+	return reg
+}
+
+// CLIResponse identifies a BTP CLI latency series.
+type CLIResponse struct {
+	Type, StatusClass string
+}
+
+// GatherCLIResponseDurations returns every CLI latency series in reg, rejecting
+// other families and labels beyond type and status_class.
+func GatherCLIResponseDurations(t *testing.T, reg *prometheus.Registry) map[CLIResponse]*dto.Histogram {
+	t.Helper()
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	got := make(map[CLIResponse]*dto.Histogram)
+	for _, f := range families {
+		require.Equal(t, "provider_btp_cli_response_duration_seconds", f.GetName())
+		require.Equal(t, dto.MetricType_HISTOGRAM, f.GetType())
+		for _, m := range f.Metric {
+			labels := make(map[string]string)
+			for _, label := range m.Label {
+				labels[label.GetName()] = label.GetValue()
+			}
+			require.Len(t, labels, 2)
+			key := CLIResponse{labels["type"], labels["status_class"]}
+			require.NotContains(t, got, key)
+			got[key] = m.GetHistogram()
+		}
+	}
+	return got
+}
+
+// AssertCLIResponseCounts compares the observation count of every CLI latency series.
+func AssertCLIResponseCounts(t *testing.T, reg *prometheus.Registry, want map[CLIResponse]uint64) {
+	t.Helper()
+	got := make(map[CLIResponse]uint64)
+	for key, h := range GatherCLIResponseDurations(t, reg) {
+		got[key] = h.GetSampleCount()
+	}
+	if want == nil {
+		want = map[CLIResponse]uint64{}
+	}
+	require.Equal(t, want, got)
 }

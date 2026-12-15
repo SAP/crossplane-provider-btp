@@ -99,6 +99,46 @@ func TestAPICallsMetricsScrape(t *testing.T) {
 	require.Equal(t, map[string]float64{"login/403": 1, "request/200": 2}, counts)
 }
 
+func TestCLIResponseDurationMetricsScrape(t *testing.T) {
+	previousRegistry := metrics.Registry
+	metrics.Registry = prometheus.NewPedanticRegistry()
+	t.Cleanup(func() { metrics.Registry = previousRegistry })
+	previousRecorder := apirequest.SwapCLIResponseDurationRecorder(nil)
+	t.Cleanup(func() { apirequest.SwapCLIResponseDurationRecorder(previousRecorder) })
+
+	base := apiCallsTestTransport(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK}, nil
+	})
+	transport := apirequest.WrapCLIResponseDuration(base, func(req *http.Request) bool { return req.URL.Path == "/login" }, nil)
+	request := func(path string) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://private.example.test"+path, nil)
+		require.NoError(t, err)
+		_, err = transport.RoundTrip(req)
+		require.NoError(t, err)
+	}
+	require.NoError(t, installCLIResponseDurationMetrics(metrics.Registry))
+	require.NotContains(t, scrapeRuntimeMetrics(t), "provider_btp_cli_response_duration_seconds", "unused collectors do not emit series")
+	var collision prometheus.AlreadyRegisteredError
+	require.ErrorAs(t, installCLIResponseDurationMetrics(metrics.Registry), &collision)
+	request("/login") // Failed registration did not replace the first recorder.
+	request("/data?id=fixture")
+	request("/data?id=other-fixture")
+
+	family := scrapeRuntimeMetrics(t)["provider_btp_cli_response_duration_seconds"]
+	require.NotNil(t, family)
+	require.Equal(t, dto.MetricType_HISTOGRAM, family.GetType())
+	counts := map[string]uint64{}
+	for _, metric := range family.Metric {
+		labels := map[string]string{}
+		for _, label := range metric.Label {
+			labels[label.GetName()] = label.GetValue()
+		}
+		require.Len(t, labels, 2)
+		counts[labels["type"]+"/"+labels["status_class"]] = metric.GetHistogram().GetSampleCount()
+	}
+	require.Equal(t, map[string]uint64{"login/2xx": 1, "request/2xx": 2}, counts)
+}
+
 type apiCallsTestTransport func(*http.Request) (*http.Response, error)
 
 func (f apiCallsTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

@@ -165,6 +165,7 @@ func main() {
 	kingpin.FatalIfError(entitlementmetrics.Register(metrics.Registry), "Cannot register Entitlements API request attempt metrics")
 	kingpin.FatalIfError(apirequest.RegisterDuration(metrics.Registry), "Cannot register BTP API response latency metrics")
 	kingpin.FatalIfError(installAPICallMetrics(metrics.Registry), "Cannot register BTP API call metrics")
+	kingpin.FatalIfError(installCLIResponseDurationMetrics(metrics.Registry), "Cannot register BTP CLI response latency metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterCacheLookups(metrics.Registry), "Cannot register Entitlement assignment cache lookup metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterFetchCoalesced(metrics.Registry), "Cannot register coalesced Entitlement assignment fetch metrics")
 	kingpin.FatalIfError(terraformconfigure.Register(metrics.Registry), "Cannot register Terraform Configure cache metrics")
@@ -186,6 +187,15 @@ func installAPICallMetrics(reg prometheus.Registerer) error {
 		return err
 	}
 	apirequest.SwapCallsRecorder(recorder)
+	return nil
+}
+
+func installCLIResponseDurationMetrics(reg prometheus.Registerer) error {
+	recorder, err := apirequest.NewCLIResponseDurationRecorder(reg)
+	if err != nil {
+		return err
+	}
+	apirequest.SwapCLIResponseDurationRecorder(recorder)
 	return nil
 }
 

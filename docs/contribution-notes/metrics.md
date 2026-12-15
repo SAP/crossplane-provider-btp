@@ -11,6 +11,7 @@ No additional provider configuration is required to expose them.
 | [`provider_btp_api_request_attempts_total`](#entitlements-api-request-attempts) | Counter | Entitlements HTTP request attempts by result, including HTTP 429. |
 | [`btp_api_calls_total`](#btp-api-calls-and-logins) | Counter | BTP API HTTP responses by API family, call type and effective status. |
 | [`provider_btp_api_request_duration_seconds`](#btp-api-response-latency) | Histogram | Time to receive headers for matching Entitlements and SaaS Provisioning HTTP responses. |
+| [`provider_btp_cli_response_duration_seconds`](#btp-cli-response-latency) | Histogram | Time to receive headers for BTP CLI login and request responses, by effective status class. |
 | [`provider_btp_entitlement_assignment_cache_lookups_total`](#entitlement-assignment-cache-lookups) | Counter | Assignment cache lookups by hit or miss. |
 | [`provider_btp_entitlement_assignment_fetch_coalesced_total`](#entitlement-assignment-fetch-coalescing) | Counter | Callers that joined an in-flight assignment fetch, by read mode. |
 | [`provider_btp_async_operation_completion_duration_seconds`](#subaccount-creation-completion) | Histogram | Time from BTP accepting a Subaccount create to the provider observing its terminal state. |
@@ -343,6 +344,48 @@ histogram_quantile(0.95, sum by (le, operation) (rate(provider_btp_api_request_d
 
 ```promql
 sum by (operation) (increase(provider_btp_api_request_duration_seconds_count{service="saas_provisioning"}[5m]))
+```
+
+## BTP CLI response latency
+
+The histogram `provider_btp_cli_response_duration_seconds{type,status_class}`
+measures seconds from just before the BTP CLI client's underlying HTTP transport
+call until it returns response headers. It instruments the same client as
+`btp_api_calls_total{api="btp-cli"}` and classifies each exchange the same way:
+`type` is `login` for CLI login routes and `request` for everything else, and
+`status_class` (`1xx` to `5xx`) uses a valid `X-Cpcli-Backend-Status` over the
+outer HTTP status. An outer 200 with backend 403 counts as `4xx`; missing or
+invalid headers fall back to the outer status.
+
+Each response contributes one observation, including retries and redirect
+follow-ups that make another HTTP exchange. Attempts that receive no HTTP
+response, such as dial or TLS failures and canceled requests, don't
+contribute. The histogram excludes response body reads, debug request logging,
+retry backoff, and cached Terraform Configure reuse, which makes no HTTP call.
+
+Bucket upper bounds in seconds are `0.005`, `0.01`, `0.025`, `0.05`, `0.1`,
+`0.25`, `0.5`, `1`, `2.5`, `5`, `10`, `30`, `60`, and `+Inf`. Up to 10 seconds
+they match `provider_btp_api_request_duration_seconds`. The CLI client has no
+response-header timeout, so the extra buckets resolve slow responses up to the
+default one-minute reconcile timeout. Slower responses still contribute to
+`_sum` and `_count`.
+
+**p95 by type**
+
+```promql
+histogram_quantile(0.95, sum by (le, type) (rate(provider_btp_cli_response_duration_seconds_bucket[5m])))
+```
+
+The query returns one series each for `login` and `request`. When reconciles
+slow down, compare the two: a rising `login` p95 points at authentication,
+while a rising `request` p95 points at the CLI server or the backends it calls.
+Add `status_class` to the `by` clause to see whether failures are slower or
+faster than successful responses.
+
+**Measured responses by type and status class**
+
+```promql
+sum by (type, status_class) (increase(provider_btp_cli_response_duration_seconds_count[5m]))
 ```
 
 ## Entitlement assignment cache lookups
