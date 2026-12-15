@@ -1,6 +1,9 @@
-# Force maintainer review on code directly interaction with the pr-e2e-approval environment
+# Admin review for files that control CI credentials, builds and publishing
+/.github/CODEOWNERS  @SAP/crossplane-provider-btp-admin
 /.github/workflows/  @SAP/crossplane-provider-btp-admin
 /.github/actions/    @SAP/crossplane-provider-btp-admin
-/build/              @SAP/crossplane-provider-btp-admin
+/.gitmodules         @SAP/crossplane-provider-btp-admin
+/build               @SAP/crossplane-provider-btp-admin
 /Makefile            @SAP/crossplane-provider-btp-admin
-/test/e2e/           @SAP/crossplane-provider-btp-admin
+/.goreleaser.yaml    @SAP/crossplane-provider-btp-admin
+/cluster/images/     @SAP/crossplane-provider-btp-admin

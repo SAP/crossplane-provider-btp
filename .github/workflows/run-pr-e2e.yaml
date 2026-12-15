@@ -4,8 +4,7 @@
 # every PR gates on the pr-e2e-approval environment, which requires manual approval from
 # a team member after they inspect the PR for malicious code. There is no author bypass.
 #
-# Doc-only PRs skip the e2e tests and finish without approval; a skipped job still
-# satisfies branch protection.
+# The required E2E status reports success for confirmed documentation-only changes.
 #
 # GITHUB_TOKEN defaults to read/write on pull_request_target, so permissions below
 # restrict it to read.
@@ -19,24 +18,31 @@ on:
 permissions:
   contents: read
 
-# A new push to the PR head starts a new run needing fresh approval; cancel any
-# prior (possibly already-approved) run for the same PR so stale approved code
-# cannot keep running against secrets.
+cache-mode: read
+
+# A new push requests cancellation of the older run. Any E2E tests for the new
+# head SHA require fresh approval.
 concurrency:
   group: pr-e2e-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   detect-only-doc-changes:
-    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@29ddbec3a9647a0101129e9f82343da13300fac4 # main
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@778d188663309267963d664d70621993e3deb32a # main
 
   # Every PR must be manually approved via the pr-e2e-approval environment to run e2e tests
   approve:
+    name: Approve E2E for PR ${{ github.event.pull_request.number }} at ${{ github.event.pull_request.head.sha }}
     needs: [detect-only-doc-changes]
     # !cancelled() so that this job is not skipped if detect-only fails for any reason,
     # but (unlike always()) still lets a run cancel stop it. See run-e2e-test below.
-    if: ${{ !cancelled() && needs.detect-only-doc-changes.outputs.has-only-doc-changes != 'true' }}
-    runs-on: ubuntu-latest
+    if: ${{ !cancelled() && (needs.detect-only-doc-changes.result != 'success' || needs.detect-only-doc-changes.outputs.has-only-doc-changes != 'true') }}
+    runs-on: ubuntu-26.04
+    outputs:
+      approved-sha: ${{ github.event.pull_request.head.sha }}
     environment:
       name: pr-e2e-approval
       deployment: false
@@ -47,9 +53,11 @@ jobs:
     # Must not be always(): on cancel GitHub re-evaluates this condition and does not
     # cancel jobs where it is still true, which would defeat cancel-in-progress above.
     # The condition applies to every job in the reusable workflow, matrix legs included.
-    if: ${{ !cancelled() && (needs.approve.result == 'success' || needs.approve.result == 'skipped') }}
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@29ddbec3a9647a0101129e9f82343da13300fac4 # main
+    if: >-
+      ${{ !cancelled() && (needs.approve.result == 'success' ||
+          (needs.detect-only-doc-changes.result == 'success' &&
+           needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true')) }}
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@778d188663309267963d664d70621993e3deb32a # main
     with:
-      checkout-ref: ${{ github.event.pull_request.head.sha }}
-      skip: ${{ needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true' }}
-    secrets: inherit
+      checkout-sha: ${{ needs.approve.outputs.approved-sha }}
+      skip: ${{ needs.detect-only-doc-changes.result == 'success' && needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true' }}
