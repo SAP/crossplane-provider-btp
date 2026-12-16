@@ -1,9 +1,11 @@
-# Admin review for files that control CI credentials, builds and publishing
-/.github/CODEOWNERS  @SAP/crossplane-provider-btp-admin
-/.github/workflows/  @SAP/crossplane-provider-btp-admin
-/.github/actions/    @SAP/crossplane-provider-btp-admin
-/.gitmodules         @SAP/crossplane-provider-btp-admin
-/build               @SAP/crossplane-provider-btp-admin
-/Makefile            @SAP/crossplane-provider-btp-admin
-/.goreleaser.yaml    @SAP/crossplane-provider-btp-admin
-/cluster/images/     @SAP/crossplane-provider-btp-admin
+# Admin review for files that control CI credentials, builds and publishing.
+# Named users, not @SAP/crossplane-provider-btp-admin: code owners need Write, and the admin
+# team has admin-ondemand only. Keep in sync with that team's members.
+/.github/CODEOWNERS  @mpechkurov @n-losse @sdischer-sap @xdj2e9
+/.github/workflows/  @mpechkurov @n-losse @sdischer-sap @xdj2e9
+/.github/actions/    @mpechkurov @n-losse @sdischer-sap @xdj2e9
+/.gitmodules         @mpechkurov @n-losse @sdischer-sap @xdj2e9
+/build               @mpechkurov @n-losse @sdischer-sap @xdj2e9
+/Makefile            @mpechkurov @n-losse @sdischer-sap @xdj2e9
+/.goreleaser.yaml    @mpechkurov @n-losse @sdischer-sap @xdj2e9
+/cluster/images/     @mpechkurov @n-losse @sdischer-sap @xdj2e9
