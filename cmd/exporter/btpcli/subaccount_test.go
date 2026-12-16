@@ -11,14 +11,15 @@ import (
 // assignments response (shared by subaccount and directory admin lookups) is parsed
 // into the expected items.
 func TestRoleCollectionAssignmentsUnmarshal(t *testing.T) {
-	const payload = `{"items":[{"email":"admin1@example.com"},{"email":"admin2@example.com"}]}`
+	const payload = `{"items":[{"username":"admin1@example.com","email":"admin1@example.com","origin":"sap.default"},{"username":"jdoe","email":"admin2@example.com","origin":"custom-idp"}]}`
 
 	var resp RoleCollectionAssignmentsResponse
 	require.NoError(t, json.Unmarshal([]byte(payload), &resp))
 
-	require.Len(t, resp.Items, 2)
-	require.Equal(t, "admin1@example.com", resp.Items[0].Email)
-	require.Equal(t, "admin2@example.com", resp.Items[1].Email)
+	require.Equal(t, []RoleCollectionUser{
+		{Username: "admin1@example.com", Email: "admin1@example.com", Origin: "sap.default"},
+		{Username: "jdoe", Email: "admin2@example.com", Origin: "custom-idp"},
+	}, resp.Items)
 }
 
 // TestDedupRoleCollectionEmails verifies the shared extraction logic: empty emails are

@@ -10,8 +10,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func convertRoleCollectionResource(ctx context.Context, rc *rolecollection) *yaml.ResourceWithComment {
-	resourceName := rc.GenerateK8sResourceName()
+// convertRoleCollectionResource builds the RoleCollection manifest. The resource
+// name is passed in because it has to be unique across all exported role
+// collections, which only the caller can ensure.
+func convertRoleCollectionResource(ctx context.Context, rc *rolecollection, resourceName string) *yaml.ResourceWithComment {
 	externalName := rc.GetExternalName()
 	roleReferences := rc.roleCollection.RoleReferences
 

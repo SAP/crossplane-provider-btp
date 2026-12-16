@@ -51,8 +51,18 @@ func (e exporter) Export(ctx context.Context, btpClient *btpcli.BtpCli, eventHan
 		eventHandler.Warn(fmt.Errorf("no role collections found"))
 	}
 
-	for _, rc := range cache.All() {
-		eventHandler.Resource(convertRoleCollectionResource(ctx, rc))
+	names := make(map[string]string, cache.Len())
+	for id, rc := range cache.All() {
+		names[id] = rc.GenerateK8sResourceName()
+	}
+	resolved, renamed := resources.DisambiguateK8sResourceNames(names)
+
+	for id, rc := range cache.All() {
+		result := convertRoleCollectionResource(ctx, rc, resolved[id])
+		if renamed[id] {
+			result.AddComment(fmt.Sprintf(resources.WarnK8sResourceNameCollision, names[id]))
+		}
+		eventHandler.Resource(result)
 	}
 
 	return nil
