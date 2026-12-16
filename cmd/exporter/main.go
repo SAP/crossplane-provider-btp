@@ -24,6 +24,7 @@ import (
 	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/servicebinding"
 	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/serviceinstance"
 	"github.com/sap/crossplane-provider-btp/cmd/exporter/resources/subaccount"
+	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/subaccountapicredential"
 	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/subaccounttrustconfiguration"
 	_ "github.com/sap/crossplane-provider-btp/cmd/exporter/resources/subscription"
 )

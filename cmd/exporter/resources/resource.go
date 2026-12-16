@@ -43,6 +43,11 @@ const (
 	WarnMissingKymaName               = "WARNING: Kyma name is missing"
 	WarnMissingKymaPlanName           = "WARNING: Kyma plan name is missing"
 	WarnParametersManual              = "WARNING: please add the forProvider.parameters field to this resource manually"
+	WarnMissingApiCredentialName      = "WARNING: API credential name is missing"
+	WarnApiCredentialNotUsable        = "WARNING: API credential secrets (client secret / private key) cannot be retrieved after creation and are NOT exported. " +
+		"This resource is an inventory record only. To use the credential from the cluster, it must be recreated: " +
+		"remove the external-name annotation, set managementPolicies to [\"*\"] and writeConnectionSecretToReference, then rotate consumers to the new secret"
+	WarnApiCredentialCertificate = "WARNING: this is a certificate-based (x509) API credential; forProvider.certificatePassed must be supplied when recreating it"
 )
 
 type BtpResource interface {
