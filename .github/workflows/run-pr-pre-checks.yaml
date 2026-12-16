@@ -15,4 +15,4 @@ permissions:
 
 jobs:
   run-pre-checks:
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-all-pre-checks.lib.yaml@778d188663309267963d664d70621993e3deb32a # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-all-pre-checks.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main

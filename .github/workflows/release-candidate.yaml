@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: SAP/crossplane-shared-workflows/.github/workflows/release-build-publish.lib.yaml@778d188663309267963d664d70621993e3deb32a # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/release-build-publish.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
     with:
       version: ${{ needs.compute-version.outputs.version }}
       release_type: release_candidate
