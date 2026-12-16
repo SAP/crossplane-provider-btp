@@ -14,6 +14,6 @@ permissions:
 
 jobs:
   run-trivy-scan:
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-trivy-scan.lib.yaml@314d514a7dd48be55345367338361c5f3ce96673 # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-trivy-scan.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
     with:
       image-name: provider-btp

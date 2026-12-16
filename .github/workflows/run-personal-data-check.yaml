@@ -12,6 +12,6 @@ permissions:
 
 jobs:
   run-pii-check:
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-personal-data.lib.yaml@29ddbec3a9647a0101129e9f82343da13300fac4 # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-personal-data.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
     permissions:
       contents: read
