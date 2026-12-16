@@ -31,7 +31,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@778d188663309267963d664d70621993e3deb32a # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
 
   # Every PR must be manually approved via the pr-e2e-approval environment to run e2e tests
   approve:
@@ -57,7 +57,17 @@ jobs:
       ${{ !cancelled() && (needs.approve.result == 'success' ||
           (needs.detect-only-doc-changes.result == 'success' &&
            needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true')) }}
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@778d188663309267963d664d70621993e3deb32a # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
     with:
       checkout-sha: ${{ needs.approve.outputs.approved-sha }}
       skip: ${{ needs.detect-only-doc-changes.result == 'success' && needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true' }}
+    # Environment secrets reach a reusable workflow only if the caller passes them;
+    # unpassed ones resolve to empty. Values come from the called job's environment.
+    secrets:
+      CIS_CENTRAL_BINDING: ${{ secrets.CIS_CENTRAL_BINDING }}
+      BTP_TECHNICAL_USER: ${{ secrets.BTP_TECHNICAL_USER }}
+      CLI_SERVER_URL: ${{ secrets.CLI_SERVER_URL }}
+      GLOBAL_ACCOUNT: ${{ secrets.GLOBAL_ACCOUNT }}
+      TECHNICAL_USER_EMAIL: ${{ secrets.TECHNICAL_USER_EMAIL }}
+      SECOND_DIRECTORY_ADMIN_EMAIL: ${{ secrets.SECOND_DIRECTORY_ADMIN_EMAIL }}
+      IDP_URL: ${{ secrets.IDP_URL }}
