@@ -16,9 +16,16 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+const (
+	connectionSecretNamespace = "default"
+	todoSecretNameValue       = " # TODO: replace with the name of the connection Secret"
+	todoSecretNamespaceValue  = " # TODO: replace with the namespace of the connection Secret"
+)
+
 // convertApiCredentialResource exports metadata only. Secret material is never
-// available here and neither certificatePassed nor writeConnectionSecretToReference
-// is set, so the exported resource cannot carry credentials.
+// available here and certificatePassed is not set, so the exported resource cannot
+// carry credentials. writeConnectionSecretToReference is only a placeholder whose
+// values embed a TODO marker, as the YAML output cannot hold inline comments.
 func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, credential *apiCredential, handler export.EventHandler, resolveReferences bool) *yaml.ResourceWithComment {
 	parameters := v1alpha1.SubaccountApiCredentialParameters{
 		SubaccountID: ptr.To(credential.SubaccountID),
@@ -39,6 +46,10 @@ func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, cr
 		Spec: v1alpha1.SubaccountApiCredentialSpec{
 			ClusterManagedResourceSpec: xpv1.ClusterManagedResourceSpec{
 				ManagementPolicies: []xpv1.ManagementAction{xpv1.ManagementActionObserve},
+				WriteConnectionSecretToReference: &xpv1.SecretReference{
+					Name:      credential.Name + "-secret" + todoSecretNameValue,
+					Namespace: connectionSecretNamespace + todoSecretNamespaceValue,
+				},
 			},
 			ForProvider: parameters,
 		},
@@ -46,6 +57,8 @@ func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, cr
 	result := yaml.NewResourceWithComment(cr)
 	result.CloneComment(credential)
 	result.AddComment(resources.WarnApiCredentialNotUsable)
+	result.AddComment(resources.TodoApiCredentialSecretName)
+	result.AddComment(resources.TodoApiCredentialSecretNamespace)
 	if strings.Contains(strings.ToLower(credential.CredentialType), "x509") {
 		result.AddComment(resources.WarnApiCredentialCertificate)
 	}

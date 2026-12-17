@@ -26,7 +26,6 @@ func assertNoSecretMaterial(t *testing.T, cr *v1alpha1.SubaccountApiCredential) 
 	t.Helper()
 	require.Nil(t, cr.Spec.ForProvider.CertificatePassed)
 	require.Nil(t, cr.Spec.InitProvider.CertificatePassed)
-	require.Nil(t, cr.Spec.WriteConnectionSecretToReference)
 	data, err := json.Marshal(cr)
 	require.NoError(t, err)
 	for _, sentinel := range []string{sentinelSecret, sentinelKey, sentinelCertificate, sentinelClientID, sentinelTokenURL, sentinelAPIURL} {
@@ -68,10 +67,16 @@ func TestConvertApiCredentialResource(t *testing.T) {
 	require.Equal(t, v1alpha1.SubaccountApiCredentialParameters{
 		SubaccountID: ptr.To("sa-one"), Name: ptr.To("cred"), ReadOnly: ptr.To(false),
 	}, cr.Spec.ForProvider)
+	require.Equal(t, &xpv1.SecretReference{
+		Name:      "cred-secret # TODO: replace with the name of the connection Secret",
+		Namespace: "default # TODO: replace with the namespace of the connection Secret",
+	}, cr.Spec.WriteConnectionSecretToReference)
 	assertNoSecretMaterial(t, cr)
 	comment, hasComment := result.Comment()
 	require.True(t, hasComment)
 	require.Contains(t, comment, resources.WarnApiCredentialNotUsable)
+	require.Contains(t, comment, resources.TodoApiCredentialSecretName)
+	require.Contains(t, comment, resources.TodoApiCredentialSecretNamespace)
 	require.NotContains(t, comment, resources.WarnApiCredentialCertificate)
 }
 
