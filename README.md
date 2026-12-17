@@ -193,13 +193,13 @@ https://cli.btp.cloud.sap/
 
 **GLOBAL_ACCOUNT**
 
-Contains the subdomain of the global account, for example:
+Contains the subdomain of the global account. Note that the subdomain can look like a UUID, for example:
 
 ```
-154d0e79-fc1f-420f-8b9c-55b9012785db
+fc0e8c2f-438f-4296-8725-9d59caf77586
 ```
 
-The subdomain can be taken from the global account's URL in the BTP cockpit, i.e. `https://<region>.cockpit.btp.cloud.sap/cockpit#/globalaccount/<SUBDOMAIN>/`.
+The subdomain can be found in the global account's **Account Explorer** in the BTP Cockpit, or on the **Manage Accounts** page of the BTP Control Center (field "Subdomain").
 
 **IDP_URL**
 
