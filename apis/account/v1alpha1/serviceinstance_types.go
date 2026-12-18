@@ -10,7 +10,16 @@ import (
 	xpv1 "github.com/crossplane/crossplane/apis/v2/core/v2"
 )
 
+// Detached so it stays out of the CRD description. BTP can't change the offering
+// of an existing instance, and the plan ID resolved from it is cached in
+// status.atProvider.serviceplanId, so an edit would be silently ignored (#1133).
+// offeringName uses a struct-level rule, not "self == oldSelf": a field-level
+// transition rule is skipped when the field is removed. It still allows the
+// first set while the old value is absent or empty. The empty case matters
+// because omitempty drops a stored "" on the next full update.
+
 // ServiceInstanceParameters are the configurable fields of a ServiceInstance.
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.offeringName) || size(oldSelf.offeringName) == 0 || (has(self.offeringName) && self.offeringName == oldSelf.offeringName)",message="offeringName can't be updated once set"
 type ServiceInstanceParameters struct {
 	// Name of the service instance in btp, required
 	Name string `json:"name"`

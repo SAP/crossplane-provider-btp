@@ -314,6 +314,10 @@ spec:
                 required:
                 - name
                 type: object
+                x-kubernetes-validations:
+                - message: offeringName can't be updated once set
+                  rule: '!has(oldSelf.offeringName) || size(oldSelf.offeringName)
+                    == 0 || (has(self.offeringName) && self.offeringName == oldSelf.offeringName)'
               managementPolicies:
                 default:
                 - '*'
