@@ -1,5 +1,8 @@
 # Contributing to an SAP Open Source Project
 
+> [!TIP]
+> New here? Read the [Contribution Guidelines](https://sap.github.io/crossplane-provider-docs/docs/contribution/contribution-guidelines) first. This file adds only what is specific to this repository.
+
 ## General Remarks
 
 You are welcome to contribute content (code, documentation etc.) to this open source project.
@@ -23,15 +26,7 @@ Please see our [guideline for AI-generated code contributions to SAP Open Source
 
 ## How to Contribute
 
-1. Make sure the change is welcome (see [General Remarks](#general-remarks)).
-2. Fork `SAP/crossplane-provider-btp` and create a topic branch in your fork.
-3. Commit your change and push the branch to your fork.
-4. Open a pull request against `main` in `SAP/crossplane-provider-btp`. For a fix to the maintained v1.10 line, follow the [backport instructions](docs/contribution-notes/backports.md).
-5. Follow the link posted by the CLA assistant to your pull request and accept it, as described above.
-6. Wait for our code review and approval, possibly enhancing your change on request.
-    - Note that the maintainers have many duties. So, depending on the required effort for reviewing, testing, and clarification, this may take a while.
-7. Once the change has been approved and merged, we will inform you in a comment.
-8. Celebrate!
+Follow the [Contribution Guidelines](https://sap.github.io/crossplane-provider-docs/docs/contribution/contribution-guidelines). For a fix to the maintained v1.10 line, follow the [backport instructions](docs/contribution-notes/backports.md).
 
 ### Differences in this repository
 

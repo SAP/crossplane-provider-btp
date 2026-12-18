@@ -52,7 +52,7 @@ This project is open to feature requests/suggestions, bug reports etc. via [GitH
 
 We share our current activities on this **[Roadmap Board](https://github.com/orgs/SAP/projects/141/views/5)**
 
-Contribution and feedback are encouraged and always welcome. You will find our contribution enablement material [*here*](https://github.com/SAP/crossplane-provider-docs)
+Contribution and feedback are encouraged and always welcome. Making your first contribution? Read the [Contribution Guidelines](https://sap.github.io/crossplane-provider-docs/docs/contribution/contribution-guidelines).
 
 ## 🔬 Developing
 
