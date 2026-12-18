@@ -60,7 +60,7 @@ jobs:
 
   custom-upgrade-test:
     # Ubuntu 26.04 fails to extract provider packages: https://github.com/SAP/crossplane-provider-btp/issues/1232
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: prepare-matrix
     environment: pr-e2e-no-approval
     strategy:
