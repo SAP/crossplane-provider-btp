@@ -1,4 +1,5 @@
-// Package entitlements records HTTP request attempts and response latency for the BTP Entitlements API.
+// Package entitlements records HTTP request attempts, response latency, and
+// assignment cache lookups for the BTP Entitlements API.
 package entitlements
 
 import (
