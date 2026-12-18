@@ -50,7 +50,7 @@ For more information about how to contribute, the project structure, as well as 
 
 This project is open to feature requests/suggestions, bug reports etc. via [GitHub issues](https://github.com/SAP/crossplane-provider-btp/issues). 
 
-We share our current activities on this **[Roadmap Board](https://github.com/orgs/SAP/projects/141/views/5)**
+We share our current activities on this **[Roadmap Board](https://github.com/orgs/SAP/projects/141/views/5)**. For the planned features, see the [BTP provider roadmap](https://sap.github.io/crossplane-provider-docs/docs/crossplane-provider-btp/docs/roadmap/) on the docs site.
 
 Contribution and feedback are encouraged and always welcome. Making your first contribution? Read the [Contribution Guidelines](https://sap.github.io/crossplane-provider-docs/docs/contribution/contribution-guidelines).
 
