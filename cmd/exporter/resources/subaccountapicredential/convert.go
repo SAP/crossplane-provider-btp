@@ -40,8 +40,7 @@ func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, cr
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        credential.GenerateK8sResourceName(),
-			Annotations: map[string]string{"crossplane.io/external-name": credential.GetExternalName()},
+			Name: credential.GenerateK8sResourceName(),
 		},
 		Spec: v1alpha1.SubaccountApiCredentialSpec{
 			ClusterManagedResourceSpec: xpv1.ClusterManagedResourceSpec{

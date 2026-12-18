@@ -62,7 +62,6 @@ func TestConvertApiCredentialResource(t *testing.T) {
 	require.Equal(t, "SubaccountApiCredential", cr.Kind)
 	require.Equal(t, "security.btp.sap.crossplane.io/v1alpha1", cr.APIVersion)
 	require.Equal(t, "cred.sa-one", cr.Name)
-	require.Equal(t, "sa-one/cred", cr.Annotations["crossplane.io/external-name"])
 	require.Equal(t, xpv1.ManagementPolicies{xpv1.ManagementActionObserve}, cr.Spec.ManagementPolicies)
 	require.Equal(t, v1alpha1.SubaccountApiCredentialParameters{
 		SubaccountID: ptr.To("sa-one"), Name: ptr.To("cred"), ReadOnly: ptr.To(false),

@@ -51,7 +51,7 @@ const (
 	WarnMissingApiCredentialName      = "WARNING: API credential name is missing"
 	WarnApiCredentialNotUsable        = "WARNING: API credential secrets (client secret / private key) cannot be retrieved after creation and are NOT exported. " +
 		"This resource is an inventory record only. To use the credential from the cluster, it must be recreated: " +
-		"remove the external-name annotation, set managementPolicies to [\"*\"] and writeConnectionSecretToReference, then rotate consumers to the new secret"
+		"set managementPolicies to [\"*\"] and writeConnectionSecretToReference, then rotate consumers to the new secret"
 	WarnApiCredentialCertificate     = "WARNING: this is a certificate-based (x509) API credential; forProvider.certificatePassed must be supplied when recreating it"
 	TodoApiCredentialSecretName      = "TODO: replace spec.writeConnectionSecretToRef.name with the name of the Secret the connection details should be written to"
 	TodoApiCredentialSecretNamespace = "TODO: replace spec.writeConnectionSecretToRef.namespace with the namespace of the Secret the connection details should be written to"
