@@ -15,6 +15,8 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_poll_interval_seconds`](#selected-poll-intervals) | Histogram | Selected managed poll delays by Kubernetes Kind and policy reason. |
 | [`provider_btp_reconcile_rate_limit_deferral_seconds`](#reconcile-rate-limit-deferrals) | Histogram | Requested delays when the shared reconcile limiter defers a managed controller. |
 | [`provider_btp_reference_resolution_duration_seconds`](#reference-resolution-duration) | Histogram | Duration and count of native ServiceManager and CloudManagement reference resolver calls. |
+| [`provider_btp_terraform_configure_calls_total`](#terraform-configure-cache) | Counter | Completed Terraform Configure wrapper calls by execution or reuse path. |
+| [`provider_btp_terraform_configure_cache_evictions_total`](#terraform-configure-cache) | Counter | Terraform Configure cache entries removed after a session HTTP 401, by reason. |
 
 ## External operation duration
 
@@ -509,6 +511,79 @@ when summing bucket rates.
 ```promql
 histogram_quantile(0.95, sum by (le, kind) (rate(provider_btp_reference_resolution_duration_seconds_bucket[5m])))
 ```
+
+## Terraform Configure cache
+
+The counter `provider_btp_terraform_configure_calls_total` increments once when
+a Terraform Configure wrapper call returns. Its only label is `path`:
+
+| `path` | When it is counted |
+|---|---|
+| `executed` | The caller ran the underlying Configure, even if it failed. |
+| `warm_reuse` | The caller selected an already published successful result. |
+| `coalesced` | The caller selected an unpublished attempt and shared it without running Configure, even if the attempt failed or finished before the caller had to wait. |
+
+The counter `provider_btp_terraform_configure_cache_evictions_total` counts
+entries actually removed, not HTTP responses. The trigger is an HTTP 401 on a
+request carrying a session ID. Its only label is `reason`:
+
+| `reason` | Entries counted |
+|---|---|
+| `session_unauthorized` | Entries removed for the request's subdomain. |
+| `session_unauthorized_fallback` | All entries removed when the request lacks a subdomain, including any unpublished entries. |
+
+An unmatched, empty, or repeated eviction that removes nothing adds nothing.
+Login 401s without a session ID and cleanup after a failed Configure don't
+increment this counter. Neither metric labels by cache key, subdomain, or
+session ID. This is separate from the native
+[Entitlement assignment cache](#entitlement-assignment-cache-lookups).
+
+No additional configuration is needed. Each label value's series appears after
+its first counted event and resets on process restart. During a mixed-version
+rollout, only replicas exposing these metrics contribute; no counts are
+backfilled.
+
+### Execution fraction over the last five minutes
+
+Divide the rate of calls that ran Configure by the rate of all completed wrapper
+calls, including both forms of reuse:
+
+```promql
+sum(rate(provider_btp_terraform_configure_calls_total{path="executed"}[5m]))
+/
+sum(rate(provider_btp_terraform_configure_calls_total[5m]))
+```
+
+Absent series or too few samples can leave the fraction unavailable. A
+zero-traffic denominator can make it undefined. Neither is a 0% observation.
+
+### Entries evicted per second by reason over the last five minutes
+
+```promql
+sum by (reason) (rate(provider_btp_terraform_configure_cache_evictions_total[5m]))
+```
+
+Both queries apply `rate()` to each series before aggregating across replicas
+so Prometheus can account for per-process resets. See
+[Interpreting counters and histogram counts](#interpreting-counters-and-histogram-counts)
+for scrape limitations.
+
+### Expected counter changes
+
+These are deltas for completed phases on one provider process, not rates from
+a single scrape:
+
+| Phase | Expected change |
+|---|---|
+| Synchronized cold burst of N calls for one key, with all callers selecting before publication | `executed` +1, `coalesced` +(N−1). |
+| N calls reusing that successful result | `warm_reuse` +N, with no new execution. |
+| Qualifying session 401 that removes K entries | The matching eviction `reason` increases by K. |
+| First Configure for a removed key, without a competing call | `executed` +1. Unaffected keys can still be reused. |
+
+Configure executions are not HTTP logins. Neither a quiet interval nor a cache
+eviction proves that a login occurred. See
+[#1116](https://github.com/SAP/crossplane-provider-btp/issues/1116) for the HTTP
+login-to-request ratio.
 
 ## Interpreting counters and histogram counts
 

@@ -20,6 +20,7 @@ import (
 	pollmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/pollinterval"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/reconciledeferral"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/referenceresolution"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/terraformconfigure"
 	"github.com/sap/crossplane-provider-btp/internal/version"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -162,6 +163,7 @@ func main() {
 	kingpin.FatalIfError(apirequest.RegisterDuration(metrics.Registry), "Cannot register BTP API response latency metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterCacheLookups(metrics.Registry), "Cannot register Entitlement assignment cache lookup metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterFetchCoalesced(metrics.Registry), "Cannot register coalesced Entitlement assignment fetch metrics")
+	kingpin.FatalIfError(terraformconfigure.Register(metrics.Registry), "Cannot register Terraform Configure cache metrics")
 
 	terraform := terraformControllerOptions(log, externalOperations, pollIntervals, maxReconcileRate, *pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, backoffBase, backoffMax, enableManagementPolicies)
 	native := nativeControllerOptions(log, externalOperations, pollIntervals, asyncCompletion, referenceResolution, maxReconcileRate, pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, reconcileTimeout, backoffBase, backoffMax, enableManagementPolicies)

@@ -19,6 +19,7 @@ import (
 	fwprovider "github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/sap/crossplane-provider-btp/btp"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/terraformconfigure"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 )
 
@@ -74,6 +75,11 @@ func newBTPFrameworkProvider() fwprovider.Provider {
 }
 
 func (p *terraformProvider) Configure(ctx context.Context, req fwprovider.ConfigureRequest, resp *fwprovider.ConfigureResponse) {
+	p.configure(ctx, req, resp, nil)
+}
+
+// afterSelection lets tests pause a caller after lookup but before Once.Do.
+func (p *terraformProvider) configure(ctx context.Context, req fwprovider.ConfigureRequest, resp *fwprovider.ConfigureResponse, afterSelection func()) {
 	// Raw config as key: schema-agnostic, so it can't drift when the provider
 	// adds an attribute, and it covers every field a login branches on.
 	key := fmt.Sprintf("%v", req.Config.Raw)
@@ -84,9 +90,16 @@ func (p *terraformProvider) Configure(ctx context.Context, req fwprovider.Config
 		e = &cacheEntry{}
 		p.entries[key] = e
 	}
+	// Classify reuse at selection, not after Once.Do has waited for publication.
+	warm := e.resp != nil
 	p.mu.Unlock()
+	if afterSelection != nil {
+		afterSelection()
+	}
 
+	executed := false
 	e.once.Do(func() {
+		executed = true
 		p.Provider.Configure(ctx, req, resp)
 		if resp.Diagnostics.HasError() {
 			// Drop the entry so the next reconcile retries instead of caching an error.
@@ -96,7 +109,7 @@ func (p *terraformProvider) Configure(ctx context.Context, req fwprovider.Config
 			return
 		}
 		// Copy without Diagnostics so a later hit doesn't replay stale warnings.
-		e.resp = &fwprovider.ConfigureResponse{
+		result := &fwprovider.ConfigureResponse{
 			ResourceData:          resp.ResourceData,
 			DataSourceData:        resp.DataSourceData,
 			ListResourceData:      resp.ListResourceData,
@@ -105,7 +118,13 @@ func (p *terraformProvider) Configure(ctx context.Context, req fwprovider.Config
 		}
 		var sd types.String
 		req.Config.GetAttribute(ctx, path.Root("globalaccount"), &sd)
-		e.subdomain = sd.ValueString()
+		subdomain := sd.ValueString()
+
+		// Publish the result and eviction index together for map readers.
+		p.mu.Lock()
+		e.resp = result
+		e.subdomain = subdomain
+		p.mu.Unlock()
 	})
 
 	if e.resp != nil {
@@ -114,6 +133,15 @@ func (p *terraformProvider) Configure(ctx context.Context, req fwprovider.Config
 		resp.ListResourceData = e.resp.ListResourceData
 		resp.ActionData = e.resp.ActionData
 		resp.EphemeralResourceData = e.resp.EphemeralResourceData
+	}
+
+	switch {
+	case executed:
+		terraformconfigure.RecordExecuted()
+	case warm:
+		terraformconfigure.RecordWarmReuse()
+	default:
+		terraformconfigure.RecordCoalesced()
 	}
 }
 
@@ -147,19 +175,24 @@ func (p *terraformProvider) evictBySubdomain(subdomain string) {
 		return
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	removed := 0
 	for k, e := range p.entries {
 		if e.subdomain == subdomain {
 			delete(p.entries, k)
+			removed++
 		}
 	}
+	p.mu.Unlock()
+	terraformconfigure.RecordSessionUnauthorized(removed)
 }
 
 // evictAll is the fallback when a 401 carries a session ID but no subdomain header.
 func (p *terraformProvider) evictAll() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	removed := len(p.entries)
 	p.entries = map[string]*cacheEntry{}
+	p.mu.Unlock()
+	terraformconfigure.RecordSessionUnauthorizedFallback(removed)
 }
 
 // cliTransport is the single injection point for all CLI/TF requests. It evicts the session on
