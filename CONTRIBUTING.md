@@ -37,6 +37,8 @@ Please see our [guideline for AI-generated code contributions to SAP Open Source
 
 Roles, the fork-only workflow, E2E approval, reviews and releases follow the shared [Contribution Guidelines](https://sap.github.io/crossplane-provider-docs/docs/contribution/contribution-guidelines). This repository adds the following.
 
+Every pull request needs a `release-notes/*` label, which sorts it into the release notes: `release-notes/new-feature`, `release-notes/bugfix`, `release-notes/dependencies` or `release-notes/ignore`. Contributors from forks can't set labels, so say in the pull request which one fits and a maintainer sets it. Until then, the required `release-note-missing-block` check fails. The `do-not-merge` label blocks the merge.
+
 Renovate opens dependency PRs from its `renovate/*` branches in this repository. They go through the same reviews and checks.
 
 E2E runs with BTP test credentials. The scheduled Long E2E Test and the E2E tests started by the Release workflow use `pr-e2e-no-approval` on `main` and `release/v1_10_x`. To run E2E locally, see [Local e2e test](DEVELOPER.md#local-e2e-test).
