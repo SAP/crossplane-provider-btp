@@ -18,6 +18,7 @@ import (
 	"github.com/sap/crossplane-provider-btp/internal/metrics/externaloperation"
 	pollmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/pollinterval"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/reconciledeferral"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/referenceresolution"
 	"github.com/sap/crossplane-provider-btp/internal/version"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -154,13 +155,15 @@ func main() {
 	kingpin.FatalIfError(err, "Cannot register poll interval metrics")
 	asyncCompletion, err := asynccompletion.NewRecorder(metrics.Registry)
 	kingpin.FatalIfError(err, "Cannot register async operation completion duration metrics")
+	referenceResolution, err := referenceresolution.NewRecorder(metrics.Registry)
+	kingpin.FatalIfError(err, "Cannot register reference resolution duration metrics")
 	kingpin.FatalIfError(entitlementmetrics.Register(metrics.Registry), "Cannot register Entitlements API request attempt metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterDuration(metrics.Registry), "Cannot register Entitlements API response latency metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterCacheLookups(metrics.Registry), "Cannot register Entitlement assignment cache lookup metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterFetchCoalesced(metrics.Registry), "Cannot register coalesced Entitlement assignment fetch metrics")
 
 	terraform := terraformControllerOptions(log, externalOperations, pollIntervals, maxReconcileRate, *pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, backoffBase, backoffMax, enableManagementPolicies)
-	native := nativeControllerOptions(log, externalOperations, pollIntervals, asyncCompletion, maxReconcileRate, pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, reconcileTimeout, backoffBase, backoffMax, enableManagementPolicies)
+	native := nativeControllerOptions(log, externalOperations, pollIntervals, asyncCompletion, referenceResolution, maxReconcileRate, pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, reconcileTimeout, backoffBase, backoffMax, enableManagementPolicies)
 	kingpin.FatalIfError(setupControllers(mgr, terraform, native), "Cannot setup controllers")
 
 	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")
@@ -213,7 +216,7 @@ func terraformControllerOptions(log logging.Logger, externalOperations *external
 	return o
 }
 
-func nativeControllerOptions(log logging.Logger, externalOperations *externaloperation.Recorder, pollIntervals *pollmetrics.Recorder, asyncCompletion *asynccompletion.Recorder, maxReconcileRate *int, pollInterval *time.Duration, pollJitterPercentage uint, pollMax, pollMaxAfter time.Duration, reconcileTimeout *time.Duration, backoffBase *time.Duration, backoffMax *time.Duration, enableManagementPolicies *bool) internalopts.CrossplaneOptions {
+func nativeControllerOptions(log logging.Logger, externalOperations *externaloperation.Recorder, pollIntervals *pollmetrics.Recorder, asyncCompletion *asynccompletion.Recorder, referenceResolution *referenceresolution.Recorder, maxReconcileRate *int, pollInterval *time.Duration, pollJitterPercentage uint, pollMax, pollMaxAfter time.Duration, reconcileTimeout *time.Duration, backoffBase *time.Duration, backoffMax *time.Duration, enableManagementPolicies *bool) internalopts.CrossplaneOptions {
 	co := internalopts.CrossplaneOptions{
 		Options: controller.Options{
 			Logger:                  log,
@@ -227,6 +230,7 @@ func nativeControllerOptions(log logging.Logger, externalOperations *externalope
 		ExternalOperations:   externalOperations,
 		PollIntervals:        pollIntervals,
 		AsyncCompletion:      asyncCompletion,
+		ReferenceResolution:  referenceResolution,
 		ReconcileTimeout:     *reconcileTimeout,
 		PollJitterPercentage: pollJitterPercentage,
 		PollMax:              pollMax,

@@ -14,6 +14,7 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_async_operation_completion_duration_seconds`](#subaccount-creation-completion) | Histogram | Time from BTP accepting a Subaccount create to the provider observing its terminal state. |
 | [`provider_btp_poll_interval_seconds`](#selected-poll-intervals) | Histogram | Selected managed poll delays by Kubernetes Kind and policy reason. |
 | [`provider_btp_reconcile_rate_limit_deferral_seconds`](#reconcile-rate-limit-deferrals) | Histogram | Requested delays when the shared reconcile limiter defers a managed controller. |
+| [`provider_btp_reference_resolution_duration_seconds`](#reference-resolution-duration) | Histogram | Duration and count of native ServiceManager and CloudManagement reference resolver calls. |
 
 ## External operation duration
 
@@ -413,6 +414,63 @@ This is a bucket-based estimate in seconds. Keep `le` when summing bucket rates.
 
 ```promql
 histogram_quantile(0.95, sum by (le, controller) (rate(provider_btp_reconcile_rate_limit_deferral_seconds_bucket[5m])))
+```
+
+## Reference resolution duration
+
+The histogram `provider_btp_reference_resolution_duration_seconds` measures
+elapsed seconds inside the Crossplane runtime reference resolver for native
+v1beta1 ServiceManager and CloudManagement resources. It includes reference
+lookups and any resulting patch to apply the resolved values. Each completed
+invocation contributes one observation, even if it resolves multiple fields or
+returns successfully without doing any work. Paths that skip the resolver, such
+as paused or deleting resources, don't count. Other kinds, including Subaccount,
+aren't instrumented.
+
+| Label | Values |
+|---|---|
+| `kind` | `ServiceManager` or `CloudManagement` |
+| `outcome` | `success` if the resolver returned nil; `error` otherwise, including lookup and patch errors. |
+
+The histogram's `_count` counts resolver attempts, not individual references
+or missing dependencies. Resolution runs before `Connect`, so a resolver error
+can cause a retry without a corresponding
+[external operation](#external-operation-duration) observation. A successful
+resolve doesn't imply that the resource is ready. This metric doesn't measure
+how long dependencies take to become ready, overall reconcile duration,
+workqueue wait, [rate-limit deferrals](#reconcile-rate-limit-deferrals), or BTP
+latency.
+
+Classic histogram buckets add only the `le` label. Upper bounds in seconds are
+`0.001`, `0.005`, `0.01`, `0.025`, `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`,
+`5`, `10`, `30`, `60`, and `+Inf`. Durations above 60 seconds still contribute
+to `_count` and `_sum`, but bucket-based percentiles can't tell how far above
+60 seconds they were.
+
+No configuration or resource migration is needed. Each kind/outcome series
+appears only after its first observation and resets on provider process restart.
+During a mixed-version rollout, only replicas exposing the metric contribute;
+observations aren't backfilled. See
+[Interpreting counters and histogram counts](#interpreting-counters-and-histogram-counts)
+for the effects of resets and missing samples.
+
+### Resolver attempts by kind and outcome over the last five minutes
+
+Apply `increase()` or `rate()` to each replica's series before aggregating so
+Prometheus can account for resets. To show only failures, add `{outcome="error"}`
+to the `_count` selector.
+
+```promql
+sum by (kind, outcome) (increase(provider_btp_reference_resolution_duration_seconds_count[5m]))
+```
+
+### p95 resolver duration by kind over the last five minutes
+
+This is a bucket-based estimate in seconds across both outcomes. Keep `le`
+when summing bucket rates.
+
+```promql
+histogram_quantile(0.95, sum by (le, kind) (rate(provider_btp_reference_resolution_duration_seconds_bucket[5m])))
 ```
 
 ## Interpreting counters and histogram counts

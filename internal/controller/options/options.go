@@ -13,6 +13,7 @@ import (
 	"github.com/sap/crossplane-provider-btp/internal/metrics/externaloperation"
 	pollmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/pollinterval"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/reconciledeferral"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/referenceresolution"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 	crcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
@@ -37,6 +38,7 @@ type CrossplaneOptions struct {
 	BackoffBase                 time.Duration
 	BackoffMax                  time.Duration
 	AsyncCompletion             *asynccompletion.Recorder
+	ReferenceResolution         *referenceresolution.Recorder
 	ReconcileTimeout            time.Duration
 	PollJitterPercentage        uint
 	PollMax                     time.Duration
