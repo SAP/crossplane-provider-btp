@@ -203,7 +203,7 @@ func TestCreate_Idempotency(t *testing.T) {
 
 		factory := &MockServiceBindingClientFactory{Client: &MockServiceBindingClient{}}
 		e := external{
-			kube:          &test.MockClient{MockPatch: test.NewMockPatchFn(nil)},
+			kube:          &test.MockClient{MockPatch: test.NewMockPatchFn(nil), MockStatusUpdate: test.NewMockSubResourceUpdateFn(nil)},
 			clientFactory: factory,
 			nameGenerator: func(base string) string { return base + "-SHOULD-NOT-USE" },
 		}

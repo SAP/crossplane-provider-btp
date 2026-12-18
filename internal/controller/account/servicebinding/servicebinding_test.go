@@ -55,10 +55,10 @@ type MockKeyRotator struct {
 	hasExpiredKeysResult           bool
 	validateRotationSettingsCalled bool
 	retireBindingResult            bool
-	deleteExpiredKeysResult        []*v1alpha1.RetiredSBResource
-	deleteExpiredKeysErr           error
+	deleteDueKeysResult            []*v1alpha1.RetiredSBResource
+	deleteDueKeysErr               error
 	deleteRetiredKeysErr           error
-	isCurrentBindingRetiredResult  bool
+	acceptRevocationResult         int
 }
 
 func (m *MockKeyRotator) HasExpiredKeys(cr *v1alpha1.ServiceBinding) bool {
@@ -77,19 +77,19 @@ func (m *MockKeyRotator) RetireBinding(cr *v1alpha1.ServiceBinding) bool {
 	return m.retireBindingResult
 }
 
-func (m *MockKeyRotator) DeleteExpiredKeys(ctx context.Context, cr *v1alpha1.ServiceBinding) ([]*v1alpha1.RetiredSBResource, error) {
-	if m.deleteExpiredKeysErr != nil {
-		return nil, m.deleteExpiredKeysErr
+func (m *MockKeyRotator) DeleteDueKeys(ctx context.Context, cr *v1alpha1.ServiceBinding) ([]*v1alpha1.RetiredSBResource, error) {
+	if m.deleteDueKeysErr != nil {
+		return nil, m.deleteDueKeysErr
 	}
-	return m.deleteExpiredKeysResult, nil
+	return m.deleteDueKeysResult, nil
 }
 
 func (m *MockKeyRotator) DeleteRetiredKeys(ctx context.Context, cr *v1alpha1.ServiceBinding) error {
 	return m.deleteRetiredKeysErr
 }
 
-func (m *MockKeyRotator) IsCurrentBindingRetired(cr *v1alpha1.ServiceBinding) bool {
-	return m.isCurrentBindingRetiredResult
+func (m *MockKeyRotator) AcceptRevocation(cr *v1alpha1.ServiceBinding) int {
+	return m.acceptRevocationResult
 }
 
 // Mock External Client (for TF Connector)
@@ -1120,7 +1120,7 @@ func TestObserve(t *testing.T) {
 			},
 		},
 		"RetireBindingTriggered": {
-			reason: "should return ResourceExists=false when binding needs retirement",
+			reason: "should return ResourceExists=false when a retirement of the active binding is pending",
 			fields: fields{
 				clientFactory: &MockServiceBindingClientFactory{
 					Client: &MockServiceBindingClient{
@@ -1158,6 +1158,7 @@ func TestObserve(t *testing.T) {
 			args: args{
 				mg: expectedServiceBinding(
 					withMetadata("a1b2c3d4-0000-4000-8000-000000000001", nil),
+					withPendingRetirement("retire-test-external-name"),
 				),
 			},
 			want: want{
@@ -1172,6 +1173,7 @@ func TestObserve(t *testing.T) {
 						cr.Status.AtProvider.ID = "test-id"
 						cr.Status.AtProvider.State = internal.Ptr("succeeded")
 					},
+					withPendingRetirement("retire-test-external-name"),
 				),
 			},
 		},
@@ -1221,6 +1223,14 @@ func TestObserve(t *testing.T) {
 	}
 }
 
+// withPendingRetirement records the binding id as retired, so a retirement of
+// the active binding with that external-name is pending.
+func withPendingRetirement(id string) func(*v1alpha1.ServiceBinding) {
+	return func(cr *v1alpha1.ServiceBinding) {
+		cr.Status.RetiredKeys = append(cr.Status.RetiredKeys, &v1alpha1.RetiredSBResource{ID: id})
+	}
+}
+
 // Test Create method - This validates the main creation logic
 func TestCreate(t *testing.T) {
 	type fields struct {
@@ -1267,7 +1277,7 @@ func TestCreate(t *testing.T) {
 					Error: errors.New("client construction error"),
 				},
 				keyRotator: &MockKeyRotator{},
-				kube:       &test.MockClient{},
+				kube:       &test.MockClient{MockStatusUpdate: test.NewMockSubResourceUpdateFn(nil)},
 			},
 			args: args{
 				mg: expectedServiceBinding(
@@ -1282,8 +1292,8 @@ func TestCreate(t *testing.T) {
 					withConditions(xpv1.Creating()),
 					func(cr *v1alpha1.ServiceBinding) {
 						cr.Spec.ForProvider.Name = "test-binding"
-						// AtProvider.Name should remain empty when client create fails
-						// because btpName is not set until after successful create
+						// The non-rotated name is persisted to status before the create.
+						cr.Status.AtProvider.Name = "test-binding"
 					},
 				),
 			},
@@ -1302,7 +1312,8 @@ func TestCreate(t *testing.T) {
 				},
 				keyRotator: &MockKeyRotator{},
 				kube: &test.MockClient{
-					MockPatch: test.NewMockPatchFn(nil),
+					MockPatch:        test.NewMockPatchFn(nil),
+					MockStatusUpdate: test.NewMockSubResourceUpdateFn(nil),
 				},
 			},
 			args: args{
@@ -1321,6 +1332,10 @@ func TestCreate(t *testing.T) {
 					withConditions(xpv1.Creating()),
 					func(cr *v1alpha1.ServiceBinding) {
 						cr.Spec.ForProvider.Name = "test-binding"
+						// The stable name and the active binding are recorded in status.
+						cr.Status.AtProvider.Name = "test-binding"
+						cr.Status.AtProvider.ID = "12345678-1234-5678-9abc-123456789012"
+						cr.Status.AtProvider.CreatedDate = internal.Ptr(metav1.Now())
 					},
 				),
 			},
@@ -1368,6 +1383,9 @@ func TestCreate(t *testing.T) {
 						}
 						// The rotated name (base + deterministic suffix) is persisted to status.
 						cr.Status.AtProvider.Name = "test-binding-fixed1"
+						// The new active binding is recorded in status.
+						cr.Status.AtProvider.ID = "12345678-1234-5678-9abc-123456789012"
+						cr.Status.AtProvider.CreatedDate = internal.Ptr(metav1.Now())
 					},
 				),
 			},
@@ -1493,6 +1511,8 @@ func TestCreate(t *testing.T) {
 							Frequency: &providerv1alpha1.Duration{Duration: time.Hour * 24},
 						}
 						cr.Status.AtProvider.Name = "test-binding-fixed1"
+						cr.Status.AtProvider.ID = "12345678-1234-5678-9abc-123456789012"
+						cr.Status.AtProvider.CreatedDate = internal.Ptr(metav1.Now())
 					},
 				),
 			},
@@ -1538,7 +1558,14 @@ func TestCreate(t *testing.T) {
 				if !ok {
 					t.Fatalf("expected *v1alpha1.ServiceBinding, got %T", tc.args.mg)
 				}
-				if diff := cmp.Diff(tc.want.cr, cr); diff != "" {
+				// createdDate is set to now by Create; accept it within a second.
+				approxTime := cmp.Comparer(func(a, b *metav1.Time) bool {
+					if a == nil || b == nil {
+						return a == b
+					}
+					return a.Sub(b.Time).Abs() < time.Second
+				})
+				if diff := cmp.Diff(tc.want.cr, cr, approxTime); diff != "" {
 					t.Errorf("\n%s\nCR mismatch (-want, +got):\n%s\n", tc.reason, diff)
 				}
 			}
@@ -1585,14 +1612,14 @@ func TestUpdate(t *testing.T) {
 				err: errors.New(errNotServiceBinding),
 			},
 		},
-		"DeleteExpiredKeysError": {
-			reason: "should return error when deleting expired keys fails",
+		"DeleteDueKeysError": {
+			reason: "should return error when deleting due keys fails",
 			fields: fields{
 				clientFactory: &MockServiceBindingClientFactory{
 					Client: &MockServiceBindingClient{},
 				},
 				keyRotator: &MockKeyRotator{
-					deleteExpiredKeysErr: errors.New("delete expired keys error"),
+					deleteDueKeysErr: errors.New("delete due keys error"),
 				},
 				kube: &test.MockClient{
 					MockStatusUpdate: test.NewMockSubResourceUpdateFn(nil),
@@ -1607,7 +1634,7 @@ func TestUpdate(t *testing.T) {
 				),
 			},
 			want: want{
-				err: errors.New("delete expired keys error"),
+				err: errors.New("delete due keys error"),
 				u:   managed.ExternalUpdate{},
 				cr: expectedServiceBinding(
 					withMetadata("a1b2c3d4-0000-4000-8000-000000000001", nil),
@@ -1624,7 +1651,7 @@ func TestUpdate(t *testing.T) {
 					Client: &MockServiceBindingClient{},
 				},
 				keyRotator: &MockKeyRotator{
-					deleteExpiredKeysResult: []*v1alpha1.RetiredSBResource{},
+					deleteDueKeysResult: []*v1alpha1.RetiredSBResource{},
 				},
 				kube: &test.MockClient{
 					MockStatusUpdate: test.NewMockSubResourceUpdateFn(nil),
@@ -1656,7 +1683,7 @@ func TestUpdate(t *testing.T) {
 					Client: &MockServiceBindingClient{},
 				},
 				keyRotator: &MockKeyRotator{
-					deleteExpiredKeysResult: []*v1alpha1.RetiredSBResource{
+					deleteDueKeysResult: []*v1alpha1.RetiredSBResource{
 						{
 							ID:   "retired-id-1",
 							Name: "retired-binding-1",

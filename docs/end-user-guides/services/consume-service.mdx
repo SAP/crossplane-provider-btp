@@ -57,6 +57,10 @@ The credentials are stored in a `Secret` you specify via `spec.writeConnectionSe
 
 ## ⁉ FAQs
 
+### How do I rotate or revoke the credentials of a `ServiceBinding`?
+
+Set `spec.rotation` to rotate on a schedule, or use the force rotation and force revocation annotations to replace or delete credentials on demand, for example after a leak. See [Rotate credentials](./rotate-credentials.mdx).
+
 ### Why does re-applying my `ServiceBinding` fail with a conflict on `spec.rotation`?
 
 If your binding was created before the provider preserved duration literals, applying the very same manifest a second time fails:

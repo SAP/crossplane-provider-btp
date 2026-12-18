@@ -19,10 +19,8 @@ func UpdateStatusWithRetry[T client.Object](ctx context.Context, kube client.Cli
 
 	for i := 0; i < maxRetries; i++ {
 		if i > 0 {
-			select {
-			case <-time.After(time.Duration(100*(1<<uint(i-1))) * time.Millisecond):
-			case <-ctx.Done():
-				return errors.Wrap(ctx.Err(), "status update cancelled")
+			if err := RetryBackoff(ctx, i); err != nil {
+				return errors.Wrap(err, "status update cancelled")
 			}
 
 			// Re-fetch to resolve resource version conflicts before retrying
@@ -45,4 +43,16 @@ func UpdateStatusWithRetry[T client.Object](ctx context.Context, kube client.Cli
 	}
 
 	return errors.Wrap(lastErr, "status update failed after retries")
+}
+
+// RetryBackoff waits before retry attempt (1 for the first retry): 100ms,
+// doubled for every further attempt. It returns ctx.Err() if ctx is done
+// first.
+func RetryBackoff(ctx context.Context, attempt int) error {
+	select {
+	case <-time.After(time.Duration(100*(1<<uint(attempt-1))) * time.Millisecond):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
