@@ -9,6 +9,7 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_external_operation_duration_seconds`](#external-operation-duration) | Histogram | Duration and count of Crossplane external operation calls. |
 | [`provider_btp_api_request_attempts_total`](#entitlements-api-request-attempts) | Counter | Entitlements HTTP request attempts by result, including HTTP 429. |
 | [`provider_btp_api_request_duration_seconds`](#entitlements-api-response-latency) | Histogram | Time to receive headers for matching Entitlements HTTP responses. |
+| [`provider_btp_async_operation_completion_duration_seconds`](#subaccount-creation-completion) | Histogram | Time from BTP accepting a Subaccount create to the provider observing its terminal state. |
 
 ## External operation duration
 
@@ -185,9 +186,58 @@ histogram_quantile(0.95, sum by (le, operation) (rate(provider_btp_api_request_d
 sum by (operation) (increase(provider_btp_api_request_duration_seconds_count{service="entitlements"}[5m]))
 ```
 
+## Subaccount creation completion
+
+The histogram `provider_btp_async_operation_completion_duration_seconds` measures
+seconds from a successful `CreateSubaccount` response to the first successful
+`GetSubaccount` poll that observes a terminal state for the same Subaccount, with
+a matching pending start. It includes the delay before and during polling. It
+measures neither BTP's internal execution time nor Kubernetes time-to-Ready, and
+it excludes the initial create request latency.
+
+| Label | Values |
+|---|---|
+| `kind` | `Subaccount` |
+| `operation` | `create` |
+| `outcome` | `success` for `OK`; `error` for `CREATION_FAILED` or `CANCELED` |
+
+Resource identifiers are used only to match a create and poll, never as labels.
+Rejected creates, failed polls, nonterminal states, and terminal polls without a
+matching start do not emit samples. Repeated terminal polls do not count again.
+A series appears only after its first matched sample for that outcome.
+
+Pending starts are kept in memory per provider process. They expire after one
+hour; if a new start would exceed the 4,096-entry cap, the oldest is evicted.
+Imports, restarts, and polls handled by another replica do not backfill samples.
+Counts represent measured completions, not accepted create volume; do not use
+them to infer a guaranteed success rate. No configuration or resource migration
+is needed.
+
+Classic histogram buckets add only the `le` label. Bounds in seconds are `1`,
+`5`, `15`, `30`, `60`, `120`, `300`, `600`, `900`, `1800`, `3600`, and `+Inf`.
+
+#### Measured completions by outcome in the last five minutes
+
+```promql
+sum by (outcome) (
+  increase(provider_btp_async_operation_completion_duration_seconds_count[5m])
+)
+```
+
+#### p95 observed completion duration by outcome
+
+```promql
+histogram_quantile(
+  0.95,
+  sum by (le, outcome) (
+    rate(provider_btp_async_operation_completion_duration_seconds_bucket[5m])
+  )
+)
+```
+
 ## Interpreting counters and histogram counts
 
-All three metrics are process-local and reset when the provider restarts. Apply
+These metrics are process-local and reset when the provider restarts. Apply
 `increase()` or `rate()` to each scraped series before aggregating across provider
 instances so Prometheus can account for resets in each series. `increase()`
 estimates counts from scrape samples and can return fractional values because it

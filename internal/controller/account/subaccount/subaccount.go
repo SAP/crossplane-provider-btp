@@ -22,6 +22,7 @@ import (
 	"github.com/sap/crossplane-provider-btp/btp"
 	"github.com/sap/crossplane-provider-btp/internal"
 	"github.com/sap/crossplane-provider-btp/internal/controller/providerconfig"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/asynccompletion"
 	accountclient "github.com/sap/crossplane-provider-btp/internal/openapi_clients/btp-accounts-service-api-go/pkg"
 	"github.com/sap/crossplane-provider-btp/internal/recovery"
 	"github.com/sap/crossplane-provider-btp/internal/tracking"
@@ -50,6 +51,7 @@ type connector struct {
 	kube            client.Client
 	usage           providerconfig.LegacyTracker
 	resourcetracker tracking.ReferenceResolverTracker
+	asyncCompletion *asynccompletion.Recorder
 
 	newServiceFn func(cisSecretData []byte, serviceAccountSecretData []byte) (*btp.Client, error)
 
@@ -79,6 +81,7 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (managed.E
 		tracker:          c.resourcetracker,
 		accountsAccessor: &AccountsClient{btp: *btpclient},
 		recorder:         c.recorder,
+		asyncCompletion:  c.asyncCompletion,
 	}, nil
 }
 
@@ -92,6 +95,7 @@ type external struct {
 	tracker tracking.ReferenceResolverTracker
 
 	accountsAccessor AccountsApiAccessor
+	asyncCompletion  *asynccompletion.Recorder
 
 	// recorder emits Kubernetes events for the heal path. May be nil.
 	recorder event.Recorder
@@ -221,10 +225,11 @@ func (c *external) generateObservation(
 	desiredState *apisv1alpha1.Subaccount,
 ) error {
 
+	guid := meta.GetExternalName(desiredState)
 	subaccount, _, err := c.btp.
 		AccountsServiceClient.
 		SubaccountOperationsAPI.
-		GetSubaccount(ctx, meta.GetExternalName(desiredState)).
+		GetSubaccount(ctx, guid).
 		Execute()
 
 	if err != nil {
@@ -237,6 +242,10 @@ func (c *external) generateObservation(
 	if subaccount == nil {
 		resetRemoteState(desiredState)
 		return nil
+	}
+
+	if c.asyncCompletion != nil && guid != "" && guid == subaccount.Guid {
+		c.asyncCompletion.FinishSubaccountCreate(desiredState.GetUID(), guid, subaccount.State)
 	}
 
 	desiredState.Status.AtProvider.SubaccountGuid = &subaccount.Guid
@@ -475,6 +484,9 @@ func (c *external) createBTPSubaccount(
 
 	// ADR: Successful creation - set external-name from API response
 	guid := createdSubaccount.Guid
+	if c.asyncCompletion != nil {
+		c.asyncCompletion.StartSubaccountCreate(subaccount.GetUID(), guid)
+	}
 	ctrl.Log.Info(fmt.Sprintf("subaccount (%s) created", guid))
 	subaccount.Status.AtProvider.SubaccountGuid = &guid
 	subaccount.Status.AtProvider.Status = createdSubaccount.StateMessage

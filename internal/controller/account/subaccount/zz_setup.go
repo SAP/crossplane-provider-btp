@@ -24,6 +24,7 @@ func Setup(mgr ctrl.Manager, o internalopts.CrossplaneOptions) error {
 			newServiceFn:    btp.NewBTPClient,
 			resourcetracker: resourcetracker,
 			recorder:        recorder,
+			asyncCompletion: o.AsyncCompletion,
 		}
 	})
 }

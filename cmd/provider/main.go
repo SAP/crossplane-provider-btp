@@ -13,6 +13,7 @@ import (
 	"github.com/sap/crossplane-provider-btp/config"
 	"github.com/sap/crossplane-provider-btp/internal/clients/tfclient"
 	"github.com/sap/crossplane-provider-btp/internal/features"
+	"github.com/sap/crossplane-provider-btp/internal/metrics/asynccompletion"
 	entitlementmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/entitlements"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/externaloperation"
 	"github.com/sap/crossplane-provider-btp/internal/version"
@@ -147,11 +148,13 @@ func main() {
 
 	externalOperations, err := externaloperation.NewRecorder(metrics.Registry)
 	kingpin.FatalIfError(err, "Cannot register external operation duration metrics")
+	asyncCompletion, err := asynccompletion.NewRecorder(metrics.Registry)
+	kingpin.FatalIfError(err, "Cannot register async operation completion duration metrics")
 	kingpin.FatalIfError(entitlementmetrics.Register(metrics.Registry), "Cannot register Entitlements API request attempt metrics")
 	kingpin.FatalIfError(entitlementmetrics.RegisterDuration(metrics.Registry), "Cannot register Entitlements API response latency metrics")
 
 	setupTerraformControllers(mgr, log, externalOperations, maxReconcileRate, *pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, backoffBase, backoffMax, enableManagementPolicies)
-	setupNativeControllers(mgr, log, externalOperations, maxReconcileRate, pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, reconcileTimeout, backoffBase, backoffMax, enableManagementPolicies)
+	setupNativeControllers(mgr, log, externalOperations, asyncCompletion, maxReconcileRate, pollInterval, *pollJitterPercentage, *pollMax, *pollMaxAfter, reconcileTimeout, backoffBase, backoffMax, enableManagementPolicies)
 
 	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")
 }
@@ -185,7 +188,7 @@ func setupTerraformControllers(mgr manager.Manager, log logging.Logger, external
 
 	kingpin.FatalIfError(template.Setup(mgr, o), "Cannot setup controllers")
 }
-func setupNativeControllers(mgr manager.Manager, log logging.Logger, externalOperations *externaloperation.Recorder, maxReconcileRate *int, pollInterval *time.Duration, pollJitterPercentage uint, pollMax, pollMaxAfter time.Duration, reconcileTimeout *time.Duration, backoffBase *time.Duration, backoffMax *time.Duration, enableManagementPolicies *bool) {
+func setupNativeControllers(mgr manager.Manager, log logging.Logger, externalOperations *externaloperation.Recorder, asyncCompletion *asynccompletion.Recorder, maxReconcileRate *int, pollInterval *time.Duration, pollJitterPercentage uint, pollMax, pollMaxAfter time.Duration, reconcileTimeout *time.Duration, backoffBase *time.Duration, backoffMax *time.Duration, enableManagementPolicies *bool) {
 	co := internalopts.CrossplaneOptions{
 		Options: controller.Options{
 			Logger:                  log,
@@ -197,6 +200,7 @@ func setupNativeControllers(mgr manager.Manager, log logging.Logger, externalOpe
 		BackoffBase:          *backoffBase,
 		BackoffMax:           *backoffMax,
 		ExternalOperations:   externalOperations,
+		AsyncCompletion:      asyncCompletion,
 		ReconcileTimeout:     *reconcileTimeout,
 		PollJitterPercentage: pollJitterPercentage,
 		PollMax:              pollMax,
