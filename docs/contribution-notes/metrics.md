@@ -10,6 +10,7 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_api_request_attempts_total`](#entitlements-api-request-attempts) | Counter | Entitlements HTTP request attempts by result, including HTTP 429. |
 | [`provider_btp_api_request_duration_seconds`](#entitlements-api-response-latency) | Histogram | Time to receive headers for matching Entitlements HTTP responses. |
 | [`provider_btp_entitlement_assignment_cache_lookups_total`](#entitlement-assignment-cache-lookups) | Counter | Assignment cache lookups by hit or miss. |
+| [`provider_btp_entitlement_assignment_fetch_coalesced_total`](#entitlement-assignment-fetch-coalescing) | Counter | Callers that joined an in-flight assignment fetch, by read mode. |
 | [`provider_btp_async_operation_completion_duration_seconds`](#subaccount-creation-completion) | Histogram | Time from BTP accepting a Subaccount create to the provider observing its terminal state. |
 
 ## External operation duration
@@ -226,6 +227,41 @@ With a positive total lookup rate, the query reports zero if there is no
 computable hit rate. If the total rate is zero or unavailable, there is no
 ratio. Missing or insufficient scrape samples can hide activity, so the ratio
 describes only the rates Prometheus can calculate.
+
+## Entitlement assignment fetch coalescing
+
+The counter `provider_btp_entitlement_assignment_fetch_coalesced_total` counts
+callers that join an in-flight `GetDirectoryAssignments` fetch in the native
+Entitlement client. Each joining caller increments it once when the shared
+result returns, even if the fetch fails. The caller that started the fetch
+never counts, so a lone fetch adds zero and five callers sharing one fetch
+add four. Callers sharing a result served from cache don't count.
+
+| Label | Values |
+|---|---|
+| `mode` | `normal` for `DescribeInstance`, or `fresh` for `DescribeInstanceFresh`. |
+
+This is the only label. Normal and fresh reads use separate flights, so they
+never share a fetch. Unlike the HTTP attempt and cache lookup counters, this
+counter measures callers, not transport attempts or cache accesses. Use these
+metrics together, but don't subtract them: multiple callers can join one fetch,
+and fresh fetches don't perform cache lookups.
+
+No configuration or resource migration is needed. Each mode's series appears
+after its first qualifying event, resets on process restart, and isn't
+backfilled. During a mixed-version rollout, older replicas don't expose this
+counter.
+
+### Coalesced callers by mode over the last five minutes
+
+Apply `increase()` before aggregating across replicas:
+
+```promql
+sum by (mode) (increase(provider_btp_entitlement_assignment_fetch_coalesced_total[5m]))
+```
+
+See [Interpreting counters and histogram counts](#interpreting-counters-and-histogram-counts)
+for how missing or insufficient samples affect this query.
 
 ## Subaccount creation completion
 

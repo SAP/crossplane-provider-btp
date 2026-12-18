@@ -171,12 +171,10 @@ func (c EntitlementsClient) fetchAssignments(
 	if fresh {
 		flightKey = "fresh|" + cacheKey
 	}
-	v, err, _ := describeGroup.Do(flightKey, func() (any, error) {
-		if !fresh {
-			if cached := describeCacheGet(cacheKey); cached != nil {
-				return cached, nil
-			}
-		}
+	lookup := func() *entclient.EntitledAndAssignedServicesResponseObject {
+		return describeCacheGet(cacheKey)
+	}
+	fetch := func() (*entclient.EntitledAndAssignedServicesResponseObject, error) {
 		issuedAt := time.Now()
 		resp, _, err := c.btp.EntitlementsServiceClient.
 			GetDirectoryAssignments(ctx).
@@ -189,11 +187,41 @@ func (c EntitlementsClient) fetchAssignments(
 		}
 		describeCacheStore(cacheKey, resp, issuedAt)
 		return resp, nil
+	}
+	return coalesceAssignmentFetch(flightKey, fresh, lookup, fetch)
+}
+
+type assignmentFetchResult struct {
+	response *entclient.EntitledAndAssignedServicesResponseObject
+	fetched  bool
+}
+
+func coalesceAssignmentFetch(
+	flightKey string,
+	fresh bool,
+	lookup func() *entclient.EntitledAndAssignedServicesResponseObject,
+	fetch func() (*entclient.EntitledAndAssignedServicesResponseObject, error),
+) (*entclient.EntitledAndAssignedServicesResponseObject, error) {
+	// Do's shared flag is also true for the caller that ran a shared callback.
+	ranCallback := false
+	v, err, _ := describeGroup.Do(flightKey, func() (any, error) {
+		ranCallback = true
+		if !fresh {
+			if cached := lookup(); cached != nil {
+				return assignmentFetchResult{response: cached}, nil
+			}
+		}
+		resp, err := fetch()
+		return assignmentFetchResult{response: resp, fetched: true}, err
 	})
+	result := v.(assignmentFetchResult)
+	if !ranCallback && result.fetched {
+		entitlementmetrics.RecordFetchCoalesced(fresh)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return v.(*entclient.EntitledAndAssignedServicesResponseObject), nil
+	return result.response, nil
 }
 
 func (c EntitlementsClient) CreateInstance(ctx context.Context, key ExternalNameKey, cr *v1alpha1.Entitlement) error {
