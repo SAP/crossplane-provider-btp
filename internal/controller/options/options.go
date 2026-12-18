@@ -10,6 +10,7 @@ import (
 	"github.com/sap/crossplane-provider-btp/internal/controller/pollinterval"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/asynccompletion"
 	"github.com/sap/crossplane-provider-btp/internal/metrics/externaloperation"
+	pollmetrics "github.com/sap/crossplane-provider-btp/internal/metrics/pollinterval"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 	crcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
@@ -29,6 +30,7 @@ type CrossplaneOptions struct {
 	xpcontroller.Options
 
 	ExternalOperations   *externaloperation.Recorder
+	PollIntervals        *pollmetrics.Recorder
 	BackoffBase          time.Duration
 	BackoffMax           time.Duration
 	AsyncCompletion      *asynccompletion.Recorder
@@ -55,6 +57,7 @@ type UpjetOptions struct {
 	tjcontroller.Options
 
 	ExternalOperations   *externaloperation.Recorder
+	PollIntervals        *pollmetrics.Recorder
 	BackoffBase          time.Duration
 	BackoffMax           time.Duration
 	PollJitterPercentage uint
@@ -73,13 +76,13 @@ func (co UpjetOptions) ForControllerRuntimeWithBackoff() crcontroller.Options {
 }
 
 // PollReconcilerOptions returns the provider-wide poll-interval floor and hook.
-func (co CrossplaneOptions) PollReconcilerOptions() []managed.ReconcilerOption {
-	return pollReconcilerOptions(co.pollConfig())
+func (co CrossplaneOptions) PollReconcilerOptions(kind string) []managed.ReconcilerOption {
+	return pollReconcilerOptions(co.pollConfig(), kind, co.PollIntervals)
 }
 
 // PollReconcilerOptions returns the provider-wide poll-interval floor and hook.
-func (co UpjetOptions) PollReconcilerOptions() []managed.ReconcilerOption {
-	return pollReconcilerOptions(co.pollConfig())
+func (co UpjetOptions) PollReconcilerOptions(kind string) []managed.ReconcilerOption {
+	return pollReconcilerOptions(co.pollConfig(), kind, co.PollIntervals)
 }
 
 // WithExternalConnector installs c with the adaptive-poll reset on Update and
@@ -124,10 +127,16 @@ func withBackoff(maxConcurrentReconciles int, backoffBase, backoffMax time.Durat
 
 // pollReconcilerOptions floors the poll-interval annotation and installs the
 // adaptive poll hook.
-func pollReconcilerOptions(c pollinterval.Config) []managed.ReconcilerOption {
+func pollReconcilerOptions(c pollinterval.Config, kind string, recorder *pollmetrics.Recorder) []managed.ReconcilerOption {
+	var observe pollinterval.Observer
+	if recorder != nil {
+		observe = func(reason pollinterval.Reason, delay time.Duration) {
+			recorder.Observe(kind, string(reason), delay)
+		}
+	}
 	return []managed.ReconcilerOption{
 		managed.WithMinPollInterval(pollinterval.MinPollInterval),
-		managed.WithPollIntervalHook(pollinterval.NewHook(c)),
+		managed.WithPollIntervalHook(pollinterval.NewHook(c, observe)),
 	}
 }
 

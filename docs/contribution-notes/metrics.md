@@ -12,6 +12,7 @@ metrics. No additional provider configuration is required to expose them.
 | [`provider_btp_entitlement_assignment_cache_lookups_total`](#entitlement-assignment-cache-lookups) | Counter | Assignment cache lookups by hit or miss. |
 | [`provider_btp_entitlement_assignment_fetch_coalesced_total`](#entitlement-assignment-fetch-coalescing) | Counter | Callers that joined an in-flight assignment fetch, by read mode. |
 | [`provider_btp_async_operation_completion_duration_seconds`](#subaccount-creation-completion) | Histogram | Time from BTP accepting a Subaccount create to the provider observing its terminal state. |
+| [`provider_btp_poll_interval_seconds`](#selected-poll-intervals) | Histogram | Selected managed poll delays by Kubernetes Kind and policy reason. |
 
 ## External operation duration
 
@@ -310,6 +311,59 @@ histogram_quantile(
     rate(provider_btp_async_operation_completion_duration_seconds_bucket[5m])
   )
 )
+```
+
+## Selected poll intervals
+
+The histogram `provider_btp_poll_interval_seconds` records one observation per
+managed poll-hook invocation: the final selected delay in seconds, after jitter
+and deadline handling. It measures a scheduling decision, not elapsed time in
+the queue or in reconciliation. Counts are poll decisions, not reconcile starts
+or BTP requests. Paths that don't invoke the hook don't emit a sample.
+
+The histogram has two application labels: `kind` (the public Kubernetes Kind,
+such as `Subaccount` or `ServiceBinding`) and `reason` (the first matching rule
+below).
+
+| `reason` | When it is recorded |
+|---|---|
+| `annotation` | A valid `crossplane.io/poll-interval` override takes precedence. The observed value reflects the 1s floor applied before jitter. |
+| `not_synced` | `Synced` is not True, or its nonzero observed generation trails the resource's generation. |
+| `creating` | `Ready` has reason `Creating` and its last transition was less than 10 minutes ago. |
+| `default` | Adaptive polling is disabled or `Ready` is not True. |
+| `deadline` | An otherwise adaptive resource has a deadline at most `--poll` away, including due or past deadlines. A later deadline counts only if it strictly shortens the jittered adaptive delay. |
+| `adaptive` | Adaptive polling applies and no deadline takes precedence. This label can still appear when the delay before jitter is the base interval. |
+
+Use these observations when tuning `--poll` and `--poll-max`. No additional
+configuration is needed to expose the metric. Classic histogram buckets add
+only the `le` label. Upper bounds in seconds are `0.1`, `0.5`, `1`, `2`, `5`,
+`10`, `15`, `20`, `30`, `45`, `54`, `60`, `66`, `75`, `90`, `120`, `180`,
+`300`, `480`, `600`, `900`, `1800`, `3600`, and `+Inf`. Delays above 3600s
+still contribute to `_count` and `_sum`, but a bucket-based percentile can't
+tell how far above 3600s they were.
+
+Each Kind/reason series appears only after its first observation and resets on
+provider process restart. During a mixed-version rollout, only replicas with
+this metric contribute, and no observations are backfilled. See
+[Interpreting counters and histogram counts](#interpreting-counters-and-histogram-counts)
+for the effects of resets and missing samples.
+
+### Poll decisions and delays by Kind and reason
+
+Apply `increase()` or `rate()` to each scraped series before summing across
+replicas so Prometheus can account for resets. The p95 is a bucket-based
+estimate in seconds; keep `le` when aggregating the buckets.
+
+#### Poll decisions in the last five minutes
+
+```promql
+sum by (kind, reason) (increase(provider_btp_poll_interval_seconds_count[5m]))
+```
+
+#### p95 selected delay over the last five minutes
+
+```promql
+histogram_quantile(0.95, sum by (le, kind, reason) (rate(provider_btp_poll_interval_seconds_bucket[5m])))
 ```
 
 ## Interpreting counters and histogram counts
