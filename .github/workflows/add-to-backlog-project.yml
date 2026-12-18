@@ -13,4 +13,4 @@ permissions:
 
 jobs:
   call-reusable-workflow:
-    uses: openmcp-project/.github/workflows/addRefinedIssuesToBacklog.yml@1ac28bcc2f3073406d528708f5026645422f0f39 # main
+    uses: openmcp-project/.github/workflows/addRefinedIssuesToBacklog.yml@358821cf425a4a09d213dba8f3b5769f49980d2c # main
