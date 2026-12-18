@@ -179,6 +179,31 @@ func (c EntitlementsClient) fetchAssignments(
 		if err != nil {
 			return nil, err
 		}
+		// A subaccount-only read can omit assignments inherited through a
+		// directory. Resolve the parent only when the assignment is missing,
+		// keeping successful reads on the existing fast path.
+		assignment, _, err := c.findAssignedServicePlan(resp, key)
+		if err != nil {
+			return nil, err
+		}
+		if assignment == nil {
+			subaccount, err := c.btp.GetBTPSubaccount(ctx, key.SubaccountGUID)
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to resolve entitlement subaccount parent")
+			}
+			if subaccount.ParentGUID != "" && subaccount.ParentGUID != subaccount.GlobalAccountGUID {
+				resp, _, err = c.btp.EntitlementsServiceClient.
+					GetDirectoryAssignments(ctx).
+					DirectoryGUID(subaccount.ParentGUID).
+					SubaccountGUID(key.SubaccountGUID).
+					ServiceName(key.ServiceName).
+					PlanName(key.ServicePlanName).
+					Execute()
+				if err != nil {
+					return nil, errors.Wrap(err, "failed to fetch directory-scoped entitlement assignments")
+				}
+			}
+		}
 		describeCacheStore(cacheKey, resp, issuedAt)
 		return resp, nil
 	})
