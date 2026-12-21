@@ -2,6 +2,7 @@ package subaccountapicredential
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/SAP/xp-clifford/yaml"
@@ -35,12 +36,12 @@ func assertNoSecretMaterial(t *testing.T, cr *v1alpha1.SubaccountApiCredential) 
 
 func TestUnmarshalDropsSecretMaterial(t *testing.T) {
 	t.Parallel()
-	raw := `[{"credential-type":"x509","tokenurl":"` + sentinelTokenURL + `","clientId":"` + sentinelClientID +
+	raw := `[{"credential-type":"client certificate","tokenurl":"` + sentinelTokenURL + `","clientId":"` + sentinelClientID +
 		`","apiurl":"` + sentinelAPIURL + `","clientsecret":"` + sentinelSecret + `","key":"` + sentinelKey +
 		`","certificate":"` + sentinelCertificate + `","name":"cred","read-only":true}]`
 	var credentials []btpcli.ApiCredential
 	require.NoError(t, json.Unmarshal([]byte(raw), &credentials))
-	require.Equal(t, []btpcli.ApiCredential{{Name: "cred", ReadOnly: ptr.To(true), CredentialType: "x509"}}, credentials)
+	require.Equal(t, []btpcli.ApiCredential{{Name: "cred", ReadOnly: ptr.To(true), CredentialType: "client certificate"}}, credentials)
 
 	credential := &apiCredential{
 		ApiCredential:       &credentials[0],
@@ -58,7 +59,9 @@ func TestConvertApiCredentialResource(t *testing.T) {
 		ApiCredential:       &btpcli.ApiCredential{Name: "cred", CredentialType: "secret", ReadOnly: ptr.To(false)},
 		ResourceWithComment: yaml.NewResourceWithComment(nil),
 	}
-	result := convertApiCredentialResource(t.Context(), nil, credential, credential.GenerateK8sResourceName(), &recordingHandler{}, false)
+	handler := &recordingHandler{}
+	result := convertApiCredentialResource(t.Context(), nil, credential, credential.GenerateK8sResourceName(), handler, false)
+	require.Empty(t, handler.warnings)
 	cr := result.Resource().(*v1alpha1.SubaccountApiCredential)
 	require.Equal(t, "SubaccountApiCredential", cr.Kind)
 	require.Equal(t, "security.btp.sap.crossplane.io/v1alpha1", cr.APIVersion)
@@ -79,6 +82,61 @@ func TestConvertApiCredentialResource(t *testing.T) {
 	require.Contains(t, comment, resources.TodoApiCredentialSecretNamespace)
 	require.NotContains(t, comment, resources.WarnApiCredentialCertificate)
 	require.NotContains(t, comment, resources.WarnApiCredentialReadOnlyUnknown)
+	require.NotContains(t, comment, "credential type of this API credential is unknown")
+}
+
+func TestApiCredentialTypeWarnings(t *testing.T) {
+	t.Parallel()
+	const (
+		secret = iota
+		certificate
+		unknown
+	)
+	for _, tt := range []struct {
+		credentialType string
+		want           int
+	}{
+		{credentialType: "secret", want: secret},
+		{credentialType: "SECRET", want: secret},
+		{credentialType: " secret ", want: secret},
+		{credentialType: "client certificate", want: certificate},
+		{credentialType: "Client Certificate", want: certificate},
+		{credentialType: "x509", want: certificate},
+		{credentialType: "X509", want: certificate},
+		{credentialType: "", want: unknown},
+		{credentialType: "binding-secret", want: unknown},
+		{credentialType: "something-new", want: unknown},
+	} {
+		t.Run(tt.credentialType, func(t *testing.T) {
+			t.Parallel()
+			credential := &apiCredential{
+				SubaccountID:        "sa-one",
+				ApiCredential:       &btpcli.ApiCredential{Name: "cred", CredentialType: tt.credentialType, ReadOnly: ptr.To(false)},
+				ResourceWithComment: yaml.NewResourceWithComment(nil),
+			}
+			handler := &recordingHandler{}
+			result := convertApiCredentialResource(t.Context(), nil, credential, credential.GenerateK8sResourceName(), handler, false)
+			assertNoSecretMaterial(t, result.Resource().(*v1alpha1.SubaccountApiCredential))
+			comment, _ := result.Comment()
+			unknownWarning := fmt.Sprintf(resources.WarnApiCredentialTypeUnknown, tt.credentialType)
+
+			switch tt.want {
+			case secret:
+				require.NotContains(t, comment, resources.WarnApiCredentialCertificate)
+				require.NotContains(t, comment, unknownWarning)
+				require.Empty(t, handler.warnings)
+			case certificate:
+				require.Contains(t, comment, resources.WarnApiCredentialCertificate)
+				require.NotContains(t, comment, unknownWarning)
+				require.Empty(t, handler.warnings)
+			case unknown:
+				require.NotContains(t, comment, resources.WarnApiCredentialCertificate)
+				require.Contains(t, comment, unknownWarning)
+				require.Len(t, handler.warnings, 1)
+				require.ErrorContains(t, handler.warnings[0], fmt.Sprintf("unknown credential type %q", tt.credentialType))
+			}
+		})
+	}
 }
 
 func TestReadOnlyFromJSON(t *testing.T) {
@@ -126,7 +184,7 @@ func TestConvertCertificateApiCredential(t *testing.T) {
 	t.Parallel()
 	credential := &apiCredential{
 		SubaccountID:        "sa-one",
-		ApiCredential:       &btpcli.ApiCredential{Name: "cert-cred", CredentialType: "x509", ReadOnly: ptr.To(true)},
+		ApiCredential:       &btpcli.ApiCredential{Name: "cert-cred", CredentialType: "client certificate", ReadOnly: ptr.To(true)},
 		ResourceWithComment: yaml.NewResourceWithComment(nil),
 	}
 	result := convertApiCredentialResource(t.Context(), nil, credential, credential.GenerateK8sResourceName(), &recordingHandler{}, false)
@@ -167,7 +225,7 @@ func TestApiCredentialWarnings(t *testing.T) {
 func TestApiCredentialReferenceFailureRetainsSubaccountID(t *testing.T) {
 	t.Parallel()
 	credential := &apiCredential{
-		ApiCredential:       &btpcli.ApiCredential{Name: "cred"},
+		ApiCredential:       &btpcli.ApiCredential{Name: "cred", CredentialType: "secret"},
 		ResourceWithComment: yaml.NewResourceWithComment(nil),
 	}
 	handler := &recordingHandler{}

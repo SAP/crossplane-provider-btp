@@ -70,6 +70,22 @@ func TestApiCredentialSelection(t *testing.T) {
 	}
 
 	Reset()
+	viper.Set(KindName, nil)
+	handler = &recordingHandler{}
+	require.NoError(t, exporter{}.Export(t.Context(), client, handler, resources.Options{SelectAll: true}))
+	require.Empty(t, handler.warnings)
+	require.Len(t, handler.resources, 3)
+	for i, cr := range handler.resources {
+		comment := handler.comments[i]
+		require.NotContains(t, comment, "credential type of this API credential is unknown")
+		if *cr.Spec.ForProvider.Name == "cert-cred" {
+			require.Contains(t, comment, resources.WarnApiCredentialCertificate)
+		} else {
+			require.NotContains(t, comment, resources.WarnApiCredentialCertificate)
+		}
+	}
+
+	Reset()
 	viper.Set(KindName, []string{"missing"})
 	handler = &recordingHandler{}
 	require.NoError(t, exporter{}.Export(t.Context(), client, handler, resources.Options{}))
@@ -175,7 +191,7 @@ func TestExportDisambiguatesCollidingNames(t *testing.T) {
 		{"sa-two", "Admin"},
 	} {
 		cache.Set(&apiCredential{
-			ApiCredential:       &btpcli.ApiCredential{Name: c.name, ReadOnly: ptr.To(false)},
+			ApiCredential:       &btpcli.ApiCredential{Name: c.name, CredentialType: "secret", ReadOnly: ptr.To(false)},
 			SubaccountID:        c.subaccountID,
 			ResourceWithComment: yaml.NewResourceWithComment(nil),
 		})
@@ -242,7 +258,7 @@ case "$*" in
 [
   {"credential-type":"secret", "tokenurl":"`+sentinelTokenURL+`", "clientId":"`+sentinelClientID+`",
    "apiurl":"`+sentinelAPIURL+`", "clientsecret":"`+sentinelSecret+`", "name":"cred", "read-only":false},
-  {"credential-type":"x509", "tokenurl":"`+sentinelTokenURL+`", "clientId":"`+sentinelClientID+`",
+  {"credential-type":"client certificate", "tokenurl":"`+sentinelTokenURL+`", "clientId":"`+sentinelClientID+`",
    "apiurl":"`+sentinelAPIURL+`", "key":"`+sentinelKey+`", "certificate":"`+sentinelCertificate+`",
    "name":"cert-cred", "read-only":true}
 ]

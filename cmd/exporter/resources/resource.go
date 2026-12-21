@@ -60,7 +60,9 @@ const (
 		"(5) rotate all consumers to the new Secret and verify they work before retiring the original credential"
 	WarnApiCredentialReadOnlyUnknown = "WARNING: the read-only flag of this API credential could not be determined, so spec.forProvider.readOnly is not exported. " +
 		"Verify the intended access level manually and set spec.forProvider.readOnly explicitly; when omitted, the replacement credential may be created with read-write access"
-	WarnApiCredentialCertificate     = "WARNING: this is a certificate-based (x509) API credential; spec.forProvider.certificatePassed must be supplied when creating its replacement"
+	WarnApiCredentialCertificate = "WARNING: this is a certificate-based (client certificate / x509) API credential; spec.forProvider.certificatePassed must be supplied when creating its replacement"
+	WarnApiCredentialTypeUnknown = "WARNING: the credential type of this API credential is unknown (%q); verify manually whether it is certificate-based. " +
+		"If it is, spec.forProvider.certificatePassed must be supplied when creating its replacement, otherwise the replacement will use client-secret authentication"
 	TodoApiCredentialSecretName      = "TODO: replace spec.writeConnectionSecretToRef.name with the name of the Secret the connection details should be written to"
 	TodoApiCredentialSecretNamespace = "TODO: replace spec.writeConnectionSecretToRef.namespace with the namespace of the Secret the connection details should be written to"
 )

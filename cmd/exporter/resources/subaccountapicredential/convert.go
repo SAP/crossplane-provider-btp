@@ -22,6 +22,29 @@ const (
 	todoSecretNamespaceValue  = " # TODO: replace with the namespace of the connection Secret"
 )
 
+type credentialType int
+
+const (
+	credentialTypeUnknown credentialType = iota
+	credentialTypeSecret
+	credentialTypeCertificate
+)
+
+// classifyCredentialType maps the 'credential-type' value reported by the btp CLI.
+// The CLI reports "secret" and "client certificate"; "x509" is accepted as an
+// alternative certificate value. Any other value, including an empty one, is
+// unknown so that it is never silently treated as secret-based.
+func classifyCredentialType(value string) credentialType {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "secret":
+		return credentialTypeSecret
+	case "client certificate", "x509":
+		return credentialTypeCertificate
+	default:
+		return credentialTypeUnknown
+	}
+}
+
 // convertApiCredentialResource exports metadata only. Secret material is never
 // available here and certificatePassed is not set, so the exported resource cannot
 // carry credentials. spec.writeConnectionSecretToRef is only a placeholder whose
@@ -63,8 +86,13 @@ func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, cr
 	if credential.ReadOnly == nil {
 		result.AddComment(resources.WarnApiCredentialReadOnlyUnknown)
 	}
-	if strings.Contains(strings.ToLower(credential.CredentialType), "x509") {
+	switch classifyCredentialType(credential.CredentialType) {
+	case credentialTypeSecret:
+	case credentialTypeCertificate:
 		result.AddComment(resources.WarnApiCredentialCertificate)
+	default:
+		handler.Warn(fmt.Errorf("API credential %s has unknown credential type %q", credential.GetID(), credential.CredentialType))
+		result.AddComment(fmt.Sprintf(resources.WarnApiCredentialTypeUnknown, credential.CredentialType))
 	}
 	if credential.SubaccountID == "" {
 		result.AddComment(resources.WarnMissingSubaccountGuid)
