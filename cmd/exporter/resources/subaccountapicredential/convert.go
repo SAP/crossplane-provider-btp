@@ -24,7 +24,7 @@ const (
 
 // convertApiCredentialResource exports metadata only. Secret material is never
 // available here and certificatePassed is not set, so the exported resource cannot
-// carry credentials. writeConnectionSecretToReference is only a placeholder whose
+// carry credentials. spec.writeConnectionSecretToRef is only a placeholder whose
 // values embed a TODO marker, as the YAML output cannot hold inline comments.
 func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, credential *apiCredential, resourceName string, handler export.EventHandler, resolveReferences bool) *yaml.ResourceWithComment {
 	parameters := v1alpha1.SubaccountApiCredentialParameters{
