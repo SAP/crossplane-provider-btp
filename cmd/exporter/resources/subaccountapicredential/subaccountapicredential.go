@@ -2,8 +2,11 @@ package subaccountapicredential
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os/exec"
 
 	"github.com/SAP/xp-clifford/cli/configparam"
 	"github.com/SAP/xp-clifford/cli/export"
@@ -17,13 +20,21 @@ const KindName = "subaccountapicredential"
 
 var (
 	credentialCache resources.ResourceCache[*apiCredential]
-	credentialParam = configparam.StringSlice(KindName, "API credential ID (subaccountID/name) or regex matching the credential name.").
-			WithFlagName(KindName).
-			WithExample("--subaccountapicredential '.*'")
+	// credentialFailures holds the per-subaccount failures of the memoized discovery.
+	credentialFailures []error
+	credentialParam    = configparam.StringSlice(KindName, "API credential ID (subaccountID/name) or regex matching the credential name.").
+				WithFlagName(KindName).
+				WithExample("--subaccountapicredential '.*'")
 )
 
 func init() {
 	resources.RegisterKind(exporter{})
+}
+
+// Reset clears the memoized API credential cache. Intended for tests.
+func Reset() {
+	credentialCache = nil
+	credentialFailures = nil
 }
 
 type exporter struct{}
@@ -35,13 +46,20 @@ func (e exporter) Param() configparam.ConfigParam { return credentialParam }
 func (e exporter) KindName() string { return KindName }
 
 func (e exporter) Export(ctx context.Context, client *btpcli.BtpCli, handler export.EventHandler, options resources.Options) error {
-	cache, err := Get(ctx, client, options)
+	cache, failures, err := Get(ctx, client, options)
 	if err != nil {
 		return fmt.Errorf("failed to get subaccount API credentials: %w", err)
 	}
+	for _, failure := range failures {
+		handler.Warn(failure)
+	}
 	slog.DebugContext(ctx, "API credentials after selection", "count", cache.Len())
 	if cache.Len() == 0 {
-		handler.Warn(fmt.Errorf("no subaccount API credentials found"))
+		if len(failures) > 0 {
+			handler.Warn(fmt.Errorf("no subaccount API credentials found; the result is incomplete because API credentials of %d subaccount(s) could not be listed", len(failures)))
+		} else {
+			handler.Warn(fmt.Errorf("no subaccount API credentials found"))
+		}
 	}
 	for _, credential := range cache.All() {
 		handler.Resource(convertApiCredentialResource(ctx, client, credential, handler, options.ResolveReferences))
@@ -49,19 +67,29 @@ func (e exporter) Export(ctx context.Context, client *btpcli.BtpCli, handler exp
 	return nil
 }
 
-func Get(ctx context.Context, client *btpcli.BtpCli, options resources.Options) (resources.ResourceCache[*apiCredential], error) {
+// Get lists the API credentials of every selected subaccount and applies the
+// credential selection. A failure for a single subaccount does not abort the
+// discovery: it is returned as a sanitized per-subaccount failure and the
+// remaining subaccounts are still processed. An error is only returned when the
+// discovery failed as a whole, so an empty cache without error and without
+// failures means that no credential matched.
+func Get(ctx context.Context, client *btpcli.BtpCli, options resources.Options) (resources.ResourceCache[*apiCredential], []error, error) {
 	if credentialCache != nil {
-		return credentialCache, nil
+		return credentialCache, credentialFailures, nil
 	}
 	subaccounts, err := subaccount.Get(ctx, client)
 	if err != nil {
-		return nil, fmt.Errorf("failed to retrieve subaccount cache: %w", err)
+		return nil, nil, fmt.Errorf("failed to retrieve subaccount cache: %w", err)
 	}
+	subaccountIDs := subaccounts.AllIDs()
 	cache := resources.NewResourceCache[*apiCredential]()
-	for _, subaccountID := range subaccounts.AllIDs() {
+	var failures []error
+	for _, subaccountID := range subaccountIDs {
 		credentials, err := client.ListSubaccountApiCredentials(ctx, subaccountID)
 		if err != nil {
-			return nil, fmt.Errorf("failed to list API credentials for subaccount %s: %w", subaccountID, err)
+			failures = append(failures, fmt.Errorf("failed to list API credentials for subaccount %s, its API credentials are not exported: %s",
+				subaccountID, sanitizeListError(ctx, err)))
+			continue
 		}
 		for _, credential := range credentials {
 			cache.Set(&apiCredential{
@@ -71,11 +99,35 @@ func Get(ctx context.Context, client *btpcli.BtpCli, options resources.Options) 
 			})
 		}
 	}
+	if len(subaccountIDs) > 0 && len(failures) == len(subaccountIDs) {
+		return nil, nil, fmt.Errorf("failed to list API credentials for all %d subaccount(s): %w", len(subaccountIDs), errors.Join(failures...))
+	}
 	if err := resources.SelectCache(ctx, cache, credentialParam, options); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	credentialCache = cache
-	return credentialCache, nil
+	credentialFailures = failures
+	return credentialCache, credentialFailures, nil
+}
+
+// sanitizeListError describes a failed credential listing without the btp CLI
+// output, which is embedded in the error and may contain credential material.
+func sanitizeListError(ctx context.Context, err error) string {
+	var (
+		exitErr   *exec.ExitError
+		syntaxErr *json.SyntaxError
+		typeErr   *json.UnmarshalTypeError
+	)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err().Error()
+	case errors.As(err, &exitErr):
+		return fmt.Sprintf("btp CLI exited with code %d (output omitted)", exitErr.ExitCode())
+	case errors.As(err, &syntaxErr), errors.As(err, &typeErr):
+		return "unexpected btp CLI response format (output omitted)"
+	default:
+		return "btp CLI invocation failed (details omitted)"
+	}
 }
 
 type apiCredential struct {

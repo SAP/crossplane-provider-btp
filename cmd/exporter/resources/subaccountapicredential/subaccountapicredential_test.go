@@ -3,6 +3,7 @@ package subaccountapicredential
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/SAP/xp-clifford/cli/export"
@@ -11,6 +12,7 @@ import (
 	"github.com/sap/crossplane-provider-btp/apis/security/v1alpha1"
 	"github.com/sap/crossplane-provider-btp/cmd/exporter/btpcli"
 	"github.com/sap/crossplane-provider-btp/cmd/exporter/resources"
+	"github.com/sap/crossplane-provider-btp/cmd/exporter/resources/subaccount"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +21,8 @@ func TestApiCredentialSelection(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(func() {
 		viper.Reset()
-		credentialCache = nil
+		Reset()
+		subaccount.Reset()
 	})
 	viper.Set("subaccount", []string{".*"})
 	client := btpcli.NewClient(fakeBTPCLI(t))
@@ -36,18 +39,19 @@ func TestApiCredentialSelection(t *testing.T) {
 		{name: "no match", selector: []string{"missing"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			credentialCache = nil
+			Reset()
 			viper.Set(KindName, tt.selector)
-			cache, err := Get(t.Context(), client, resources.Options{SelectAll: tt.selectAll})
+			cache, failures, err := Get(t.Context(), client, resources.Options{SelectAll: tt.selectAll})
 			require.NoError(t, err)
+			require.Empty(t, failures)
 			require.ElementsMatch(t, tt.wantIDs, cache.AllIDs())
-			cached, err := Get(t.Context(), btpcli.NewClient("nonexistent-btp"), resources.Options{})
+			cached, _, err := Get(t.Context(), btpcli.NewClient("nonexistent-btp"), resources.Options{})
 			require.NoError(t, err)
 			require.Same(t, cache, cached)
 		})
 	}
 
-	credentialCache = nil
+	Reset()
 	viper.Set(KindName, []string{"^cred$"})
 	handler := &recordingHandler{}
 	require.NoError(t, exporter{}.Export(t.Context(), client, handler, resources.Options{ResolveReferences: true}))
@@ -63,7 +67,7 @@ func TestApiCredentialSelection(t *testing.T) {
 		assertNoSecretMaterial(t, cr)
 	}
 
-	credentialCache = nil
+	Reset()
 	viper.Set(KindName, []string{"missing"})
 	handler = &recordingHandler{}
 	require.NoError(t, exporter{}.Export(t.Context(), client, handler, resources.Options{}))
@@ -72,14 +76,112 @@ func TestApiCredentialSelection(t *testing.T) {
 	require.ErrorContains(t, handler.warnings[0], "no subaccount API credentials found")
 }
 
+func TestApiCredentialPartialSubaccountFailure(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(func() {
+		viper.Reset()
+		Reset()
+		subaccount.Reset()
+	})
+	viper.Set("subaccount", []string{".*"})
+
+	for _, tt := range []struct {
+		name         string
+		selector     []string
+		selectAll    bool
+		wantIDs      []string
+		wantWarnings []string
+	}{
+		{
+			name:         "all keeps the credentials of the subaccounts that could be listed",
+			selectAll:    true,
+			wantIDs:      []string{"sa-one/cert-cred", "sa-one/cred"},
+			wantWarnings: []string{"failed to list API credentials for subaccount sa-two"},
+		},
+		{
+			name:         "explicit selection of a credential from a healthy subaccount",
+			selector:     []string{"sa-one/cert-cred"},
+			wantIDs:      []string{"sa-one/cert-cred"},
+			wantWarnings: []string{"failed to list API credentials for subaccount sa-two"},
+		},
+		{
+			name:     "no match reports the incomplete result",
+			selector: []string{"missing"},
+			wantWarnings: []string{
+				"failed to list API credentials for subaccount sa-two",
+				"no subaccount API credentials found; the result is incomplete because API credentials of 1 subaccount(s) could not be listed",
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			Reset()
+			subaccount.Reset()
+			viper.Set(KindName, tt.selector)
+			handler := &recordingHandler{}
+			err := exporter{}.Export(t.Context(), btpcli.NewClient(fakeBTPCLI(t, "sa-two")), handler, resources.Options{SelectAll: tt.selectAll})
+			require.NoError(t, err)
+
+			ids := make([]string, 0, len(handler.resources))
+			for _, cr := range handler.resources {
+				ids = append(ids, *cr.Spec.ForProvider.SubaccountID+"/"+*cr.Spec.ForProvider.Name)
+				assertNoSecretMaterial(t, cr)
+			}
+			require.ElementsMatch(t, tt.wantIDs, ids)
+
+			require.Len(t, handler.warnings, len(tt.wantWarnings))
+			for i, want := range tt.wantWarnings {
+				require.ErrorContains(t, handler.warnings[i], want)
+				assertSanitized(t, handler.warnings[i].Error())
+			}
+			require.ErrorContains(t, handler.warnings[0], "btp CLI exited with code 1")
+		})
+	}
+}
+
+func TestApiCredentialAllSubaccountsFail(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(func() {
+		viper.Reset()
+		Reset()
+		subaccount.Reset()
+	})
+	viper.Set("subaccount", []string{".*"})
+	viper.Set(KindName, []string{".*"})
+
+	cache, failures, err := Get(t.Context(), btpcli.NewClient(fakeBTPCLI(t, "sa-one", "sa-two")), resources.Options{})
+	require.Error(t, err)
+	require.Nil(t, cache)
+	require.Nil(t, failures)
+	require.ErrorContains(t, err, "failed to list API credentials for all 2 subaccount(s)")
+	require.ErrorContains(t, err, "subaccount sa-one")
+	require.ErrorContains(t, err, "subaccount sa-two")
+	assertSanitized(t, err.Error())
+	require.Nil(t, credentialCache, "a failed discovery must not be memoized")
+}
+
+func assertSanitized(t *testing.T, msg string) {
+	t.Helper()
+	for _, sentinel := range []string{sentinelSecret, sentinelKey, sentinelCertificate, sentinelClientID, sentinelTokenURL, sentinelAPIURL} {
+		require.NotContains(t, msg, sentinel)
+	}
+}
+
 // The fake CLI output follows the real 'btp --format json list security/api-credential'
 // shape and additionally contains sentinel secret fields to verify they are never exported.
-func fakeBTPCLI(t *testing.T) string {
+// Listing the API credentials of a failing subaccount exits non-zero and prints
+// secret material, which must never surface in warnings or errors.
+func fakeBTPCLI(t *testing.T, failingSubaccounts ...string) string {
 	t.Helper()
+	var failures strings.Builder
+	for _, id := range failingSubaccounts {
+		failures.WriteString(`  "--format json list security/api-credential --subaccount ` + id + `")
+    echo 'request failed, clientsecret=` + sentinelSecret + ` key=` + sentinelKey + `' >&2; exit 1 ;;
+`)
+	}
 	path := filepath.Join(t.TempDir(), "btp")
 	require.NoError(t, os.WriteFile(path, []byte(`#!/bin/sh
 case "$*" in
-  "--format json list accounts/subaccount --authorized")
+`+failures.String()+`  "--format json list accounts/subaccount --authorized")
     echo '{"value":[{"guid":"sa-one","displayName":"First","region":"eu10"},{"guid":"sa-two","displayName":"Second","region":"eu10"}]}'
     ;;
   "--format json list security/api-credential --subaccount sa-one")
