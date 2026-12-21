@@ -40,7 +40,7 @@ func TestUnmarshalDropsSecretMaterial(t *testing.T) {
 		`","certificate":"` + sentinelCertificate + `","name":"cred","read-only":true}]`
 	var credentials []btpcli.ApiCredential
 	require.NoError(t, json.Unmarshal([]byte(raw), &credentials))
-	require.Equal(t, []btpcli.ApiCredential{{Name: "cred", ReadOnly: true, CredentialType: "x509"}}, credentials)
+	require.Equal(t, []btpcli.ApiCredential{{Name: "cred", ReadOnly: ptr.To(true), CredentialType: "x509"}}, credentials)
 
 	result := convertApiCredentialResource(t.Context(), nil, &apiCredential{
 		ApiCredential:       &credentials[0],
@@ -54,7 +54,7 @@ func TestConvertApiCredentialResource(t *testing.T) {
 	t.Parallel()
 	credential := &apiCredential{
 		SubaccountID:        "sa-one",
-		ApiCredential:       &btpcli.ApiCredential{Name: "cred", CredentialType: "secret"},
+		ApiCredential:       &btpcli.ApiCredential{Name: "cred", CredentialType: "secret", ReadOnly: ptr.To(false)},
 		ResourceWithComment: yaml.NewResourceWithComment(nil),
 	}
 	result := convertApiCredentialResource(t.Context(), nil, credential, &recordingHandler{}, false)
@@ -77,13 +77,54 @@ func TestConvertApiCredentialResource(t *testing.T) {
 	require.Contains(t, comment, resources.TodoApiCredentialSecretName)
 	require.Contains(t, comment, resources.TodoApiCredentialSecretNamespace)
 	require.NotContains(t, comment, resources.WarnApiCredentialCertificate)
+	require.NotContains(t, comment, resources.WarnApiCredentialReadOnlyUnknown)
+}
+
+func TestReadOnlyFromJSON(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		raw      string
+		expected *bool
+	}{
+		{name: "explicit true", raw: `{"name":"cred","read-only":true}`, expected: ptr.To(true)},
+		{name: "explicit false", raw: `{"name":"cred","read-only":false}`, expected: ptr.To(false)},
+		{name: "omitted", raw: `{"name":"cred"}`, expected: nil},
+		{name: "null", raw: `{"name":"cred","read-only":null}`, expected: nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var credential btpcli.ApiCredential
+			require.NoError(t, json.Unmarshal([]byte(tt.raw), &credential))
+			require.Equal(t, tt.expected, credential.ReadOnly)
+
+			result := convertApiCredentialResource(t.Context(), nil, &apiCredential{
+				ApiCredential:       &credential,
+				SubaccountID:        "sa-one",
+				ResourceWithComment: yaml.NewResourceWithComment(nil),
+			}, &recordingHandler{}, false)
+			cr := result.Resource().(*v1alpha1.SubaccountApiCredential)
+			require.Equal(t, tt.expected, cr.Spec.ForProvider.ReadOnly)
+
+			data, err := json.Marshal(cr.Spec.ForProvider)
+			require.NoError(t, err)
+			comment, _ := result.Comment()
+			if tt.expected == nil {
+				require.NotContains(t, string(data), "readOnly")
+				require.Contains(t, comment, resources.WarnApiCredentialReadOnlyUnknown)
+			} else {
+				require.Contains(t, string(data), "readOnly")
+				require.NotContains(t, comment, resources.WarnApiCredentialReadOnlyUnknown)
+			}
+		})
+	}
 }
 
 func TestConvertCertificateApiCredential(t *testing.T) {
 	t.Parallel()
 	credential := &apiCredential{
 		SubaccountID:        "sa-one",
-		ApiCredential:       &btpcli.ApiCredential{Name: "cert-cred", CredentialType: "x509", ReadOnly: true},
+		ApiCredential:       &btpcli.ApiCredential{Name: "cert-cred", CredentialType: "x509", ReadOnly: ptr.To(true)},
 		ResourceWithComment: yaml.NewResourceWithComment(nil),
 	}
 	result := convertApiCredentialResource(t.Context(), nil, credential, &recordingHandler{}, false)

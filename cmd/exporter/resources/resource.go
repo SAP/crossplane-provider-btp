@@ -52,6 +52,8 @@ const (
 	WarnApiCredentialNotUsable        = "WARNING: API credential secrets (client secret / private key) cannot be retrieved after creation and are NOT exported. " +
 		"This resource is an inventory record only. To use the credential from the cluster, it must be recreated: " +
 		"set managementPolicies to [\"*\"] and writeConnectionSecretToReference, then rotate consumers to the new secret"
+	WarnApiCredentialReadOnlyUnknown = "WARNING: the read-only flag of this API credential could not be determined, so forProvider.readOnly is not exported. " +
+		"Verify the intended access level manually and set forProvider.readOnly explicitly; when omitted, the credential may be (re)created with read-write access"
 	WarnApiCredentialCertificate     = "WARNING: this is a certificate-based (x509) API credential; forProvider.certificatePassed must be supplied when recreating it"
 	TodoApiCredentialSecretName      = "TODO: replace spec.writeConnectionSecretToRef.name with the name of the Secret the connection details should be written to"
 	TodoApiCredentialSecretNamespace = "TODO: replace spec.writeConnectionSecretToRef.namespace with the namespace of the Secret the connection details should be written to"

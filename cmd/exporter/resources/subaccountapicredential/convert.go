@@ -29,7 +29,9 @@ const (
 func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, credential *apiCredential, handler export.EventHandler, resolveReferences bool) *yaml.ResourceWithComment {
 	parameters := v1alpha1.SubaccountApiCredentialParameters{
 		SubaccountID: ptr.To(credential.SubaccountID),
-		ReadOnly:     ptr.To(credential.ReadOnly),
+	}
+	if credential.ReadOnly != nil {
+		parameters.ReadOnly = ptr.To(*credential.ReadOnly)
 	}
 	if credential.Name != "" {
 		parameters.Name = ptr.To(credential.Name)
@@ -58,6 +60,9 @@ func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, cr
 	result.AddComment(resources.WarnApiCredentialNotUsable)
 	result.AddComment(resources.TodoApiCredentialSecretName)
 	result.AddComment(resources.TodoApiCredentialSecretNamespace)
+	if credential.ReadOnly == nil {
+		result.AddComment(resources.WarnApiCredentialReadOnlyUnknown)
+	}
 	if strings.Contains(strings.ToLower(credential.CredentialType), "x509") {
 		result.AddComment(resources.WarnApiCredentialCertificate)
 	}

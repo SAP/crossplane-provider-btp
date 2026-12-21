@@ -16,8 +16,10 @@ func (c *BtpCli) ListSubaccountApiCredentials(ctx context.Context, subaccountID 
 // 'btp list security/api-credential'. Secret material (client secret, private
 // key, certificate) as well as client ID and endpoint URLs are deliberately not
 // modelled, so they are dropped during unmarshalling and can never be exported.
+// ReadOnly is a pointer so that a missing or null value can be distinguished
+// from an explicit false and is not silently exported as read-write access.
 type ApiCredential struct {
 	Name           string `json:"name,omitempty"`
-	ReadOnly       bool   `json:"read-only,omitempty"`
+	ReadOnly       *bool  `json:"read-only,omitempty"`
 	CredentialType string `json:"credential-type,omitempty"`
 }
