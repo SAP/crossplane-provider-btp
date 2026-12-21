@@ -4,9 +4,12 @@ import "context"
 
 // ListSubaccountApiCredentials retrieves the API credentials of a subaccount.
 // The 'btp list security/api-credential' command returns a top-level JSON array.
+// Its output contains secret material, so it is executed in sensitive mode and
+// the raw output never surfaces in returned errors.
 func (c *BtpCli) ListSubaccountApiCredentials(ctx context.Context, subaccountID string) ([]ApiCredential, error) {
 	var response []ApiCredential
-	if err := c.ExecuteJSON(ctx, &response, "list", "security/api-credential", "--subaccount", subaccountID); err != nil {
+	if err := c.ExecuteSensitiveJSON(ctx, &response, "list security/api-credential", subaccountID,
+		"list", "security/api-credential", "--subaccount", subaccountID); err != nil {
 		return nil, err
 	}
 	return response, nil

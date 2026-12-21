@@ -123,7 +123,7 @@ func sanitizeListError(ctx context.Context, err error) string {
 		return ctx.Err().Error()
 	case errors.As(err, &exitErr):
 		return fmt.Sprintf("btp CLI exited with code %d (output omitted)", exitErr.ExitCode())
-	case errors.As(err, &syntaxErr), errors.As(err, &typeErr):
+	case errors.As(err, &syntaxErr), errors.As(err, &typeErr), errors.Is(err, btpcli.ErrUnexpectedResponse):
 		return "unexpected btp CLI response format (output omitted)"
 	default:
 		return "btp CLI invocation failed (details omitted)"

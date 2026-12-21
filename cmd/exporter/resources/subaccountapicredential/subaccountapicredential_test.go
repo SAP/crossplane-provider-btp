@@ -175,6 +175,7 @@ func fakeBTPCLI(t *testing.T, failingSubaccounts ...string) string {
 	var failures strings.Builder
 	for _, id := range failingSubaccounts {
 		failures.WriteString(`  "--format json list security/api-credential --subaccount ` + id + `")
+    echo '[{"name":"cred","clientsecret":"` + sentinelSecret + `","certificate":"` + sentinelCertificate + `"}]'
     echo 'request failed, clientsecret=` + sentinelSecret + ` key=` + sentinelKey + `' >&2; exit 1 ;;
 `)
 	}

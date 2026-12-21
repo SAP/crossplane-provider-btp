@@ -1,8 +1,10 @@
 package btpcli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os/exec"
@@ -50,6 +52,82 @@ func (c *BtpCli) ExecuteJSON(ctx context.Context, result interface{}, args ...st
 	}
 
 	return json.Unmarshal(output, result)
+}
+
+// ErrUnexpectedResponse indicates that the output of a sensitive command could
+// not be decoded. The decoding error itself is not retained, as it may quote
+// parts of the output.
+var ErrUnexpectedResponse = errors.New("unexpected btp CLI response format")
+
+// SensitiveCommandError describes a failed btp CLI command whose output may
+// contain credential material. It only carries the operation, the subaccount ID
+// and the exit status; the CLI output is never part of the error.
+type SensitiveCommandError struct {
+	// Operation is the btp CLI action and object, e.g. "list security/api-credential".
+	Operation string
+	// SubaccountID is the subaccount the command was executed for.
+	SubaccountID string
+	// ExitCode is the exit code of the CLI, or -1 if it did not exit normally.
+	ExitCode int
+	// err is the cause of the failure. It never contains CLI output.
+	err error
+}
+
+func (e *SensitiveCommandError) Error() string {
+	var exitErr *exec.ExitError
+	var reason string
+	switch {
+	case errors.Is(e.err, ErrUnexpectedResponse):
+		reason = "returned an unexpected response format"
+	case errors.Is(e.err, context.DeadlineExceeded):
+		reason = "timed out"
+	case errors.Is(e.err, context.Canceled):
+		reason = "was canceled"
+	case errors.As(e.err, &exitErr):
+		reason = fmt.Sprintf("exited with code %d", e.ExitCode)
+	default:
+		reason = fmt.Sprintf("failed: %v", e.err)
+	}
+	return fmt.Sprintf("btp CLI %s for subaccount %s %s (output omitted)", e.Operation, e.SubaccountID, reason)
+}
+
+func (e *SensitiveCommandError) Unwrap() error { return e.err }
+
+// ExecuteSensitiveJSON runs a command with --format json whose output may
+// contain credential material and unmarshals stdout into result. Unlike
+// ExecuteJSON, the raw CLI output never ends up in the returned error: stderr is
+// discarded and stdout is only used for decoding. Failures are reported as
+// *SensitiveCommandError.
+func (c *BtpCli) ExecuteSensitiveJSON(ctx context.Context, result interface{}, operation, subaccountID string, args ...string) error {
+	args = append([]string{"--format", "json"}, args...)
+	logCommand(ctx, c.BtpPath, args...)
+
+	var stdout bytes.Buffer
+	cmd := exec.CommandContext(ctx, c.BtpPath, args...)
+	cmd.Stdout = &stdout
+	// A nil Stderr connects stderr to the null device. Stderr must not be
+	// captured, as exec.ExitError would otherwise retain it.
+	cmd.Stderr = nil
+
+	newErr := func(cause error) error {
+		exitCode := -1
+		var exitErr *exec.ExitError
+		if errors.As(cause, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		}
+		return &SensitiveCommandError{Operation: operation, SubaccountID: subaccountID, ExitCode: exitCode, err: cause}
+	}
+
+	if err := cmd.Run(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return newErr(errors.Join(ctxErr, err))
+		}
+		return newErr(err)
+	}
+	if err := json.Unmarshal(stdout.Bytes(), result); err != nil {
+		return newErr(ErrUnexpectedResponse)
+	}
+	return nil
 }
 
 func logCommand(ctx context.Context, command string, args ...string) {
