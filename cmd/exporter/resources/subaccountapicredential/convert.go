@@ -26,7 +26,7 @@ const (
 // available here and certificatePassed is not set, so the exported resource cannot
 // carry credentials. writeConnectionSecretToReference is only a placeholder whose
 // values embed a TODO marker, as the YAML output cannot hold inline comments.
-func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, credential *apiCredential, handler export.EventHandler, resolveReferences bool) *yaml.ResourceWithComment {
+func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, credential *apiCredential, resourceName string, handler export.EventHandler, resolveReferences bool) *yaml.ResourceWithComment {
 	parameters := v1alpha1.SubaccountApiCredentialParameters{
 		SubaccountID: ptr.To(credential.SubaccountID),
 	}
@@ -42,7 +42,7 @@ func convertApiCredentialResource(ctx context.Context, client *btpcli.BtpCli, cr
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: credential.GenerateK8sResourceName(),
+			Name: resourceName,
 		},
 		Spec: v1alpha1.SubaccountApiCredentialSpec{
 			ClusterManagedResourceSpec: xpv1.ClusterManagedResourceSpec{

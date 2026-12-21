@@ -61,8 +61,18 @@ func (e exporter) Export(ctx context.Context, client *btpcli.BtpCli, handler exp
 			handler.Warn(fmt.Errorf("no subaccount API credentials found"))
 		}
 	}
-	for _, credential := range cache.All() {
-		handler.Resource(convertApiCredentialResource(ctx, client, credential, handler, options.ResolveReferences))
+	names := make(map[string]string, cache.Len())
+	for id, credential := range cache.All() {
+		names[id] = credential.GenerateK8sResourceName()
+	}
+	resolved, renamed := resources.DisambiguateK8sResourceNames(names)
+
+	for id, credential := range cache.All() {
+		result := convertApiCredentialResource(ctx, client, credential, resolved[id], handler, options.ResolveReferences)
+		if renamed[id] {
+			result.AddComment(fmt.Sprintf(resources.WarnK8sResourceNameCollision, names[id]))
+		}
+		handler.Resource(result)
 	}
 	return nil
 }
