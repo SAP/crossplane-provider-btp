@@ -31,7 +31,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@3c38392fc7008e17cec4d61a0b6596f243ca45bc # main
 
   # Every PR must be manually approved via the pr-e2e-approval environment to run e2e tests
   approve:
@@ -57,7 +57,7 @@ jobs:
       ${{ !cancelled() && (needs.approve.result == 'success' ||
           (needs.detect-only-doc-changes.result == 'success' &&
            needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true')) }}
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@3c38392fc7008e17cec4d61a0b6596f243ca45bc # main
     with:
       checkout-sha: ${{ needs.approve.outputs.approved-sha }}
       skip: ${{ needs.detect-only-doc-changes.result == 'success' && needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true' }}
