@@ -9,6 +9,6 @@ permissions: {}
 
 jobs:
   check-pr-label-rules:
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-pr-label-rules.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-pr-label-rules.lib.yaml@3c38392fc7008e17cec4d61a0b6596f243ca45bc # main
     with:
       labels: ${{ toJSON(github.event.pull_request.labels.*.name) }}

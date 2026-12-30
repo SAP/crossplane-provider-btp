@@ -16,12 +16,12 @@ permissions:
 
 jobs:
   run-pre-checks:
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-all-pre-checks.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-all-pre-checks.lib.yaml@3c38392fc7008e17cec4d61a0b6596f243ca45bc # main
     permissions:
       contents: read
 
   run-e2e-test:
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@3c38392fc7008e17cec4d61a0b6596f243ca45bc # main
     with:
       checkout-sha: ${{ github.sha }}
     # Environment secrets reach a reusable workflow only if the caller passes them.
@@ -45,7 +45,7 @@ jobs:
     permissions:
       contents: write
       packages: write
-    uses: SAP/crossplane-shared-workflows/.github/workflows/release-build-publish.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/release-build-publish.lib.yaml@3c38392fc7008e17cec4d61a0b6596f243ca45bc # main
     with:
       version: ${{ github.event.inputs.nextVersion }}
       release_type: release
